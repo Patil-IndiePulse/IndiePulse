@@ -36,6 +36,17 @@ export default function AccountsCenter() {
   const [message, setMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('section') === 'connected') {
+        setActiveSection('connected');
+      }
+    } catch {
+      // Ignore URL query parse issues safely
+    }
+  }, []);
+
   const syncAccountDataFromStorage = useCallback(() => {
     try {
       const savedCenter = localStorage.getItem(ACCOUNT_STORAGE_KEYS.CENTER_DATA);
@@ -454,7 +465,7 @@ export default function AccountsCenter() {
                 setActiveSection(null);
               }}
               className="text-pink-400 text-xs font-semibold mb-4 hover:underline flex items-center gap-1 cursor-pointer text-left"
-            >
+          >
               ← Back to Accounts Center
             </button>
 
