@@ -14,7 +14,7 @@ import {
 const SECURITY_META_KEY = 'indiePulse_security_meta_v1';
 const SECURITY_ALERTS_KEY = 'indiePulse_security_alerts_v1';
 const CONNECTED_EXPERIENCES_KEY = 'indiePulse_connected_experiences_v1';
-const CONNECTED_EXPERIENCES_PATH = '/account-center?section=connected';
+const CONNECTED_EXPERIENCES_PATH = '/settings/accounts-center?section=connected';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
@@ -453,7 +453,7 @@ export default function LoginPage() {
             {showPopup && showManageModal && selectedAccountForDetail && (
               <div className="absolute right-0 mt-3 w-80 bg-slate-900 border border-slate-700 rounded-3xl shadow-2xl p-6 text-white backdrop-blur-md z-50 text-center">
                 <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
-                  <h3 className="text-xs font-bold text-slate-400">Account Details</h3>
+<h3 className="text-xs font-bold text-slate-400">Account Details</h3>
                   <button 
                     onClick={() => setSelectedAccountForDetail(null)}
                     className="text-xs text-indigo-400 hover:underline cursor-pointer"
