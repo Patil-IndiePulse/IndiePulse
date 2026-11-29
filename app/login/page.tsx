@@ -1,12 +1,19 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { auth } from "@/app/firebase";
-import { signInWithEmailAndPassword, onAuthStateChanged, signOut } from "firebase/auth";
+import {
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signOut,
+} from "firebase/auth";
 
 const SECURITY_META_KEY = 'indiePulse_security_meta_v1';
 const SECURITY_ALERTS_KEY = 'indiePulse_security_alerts_v1';
+const CONNECTED_EXPERIENCES_KEY = 'indiePulse_connected_experiences_v1';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
@@ -14,6 +21,10 @@ export default function LoginPage() {
   
   const [user, setUser] = useState<any>(null);
   const [showPopup, setShowPopup] = useState(false);
+
+  // Connected Experiences state wired from Accounts Center -> Connected Experiences
+  const [googleLoginEnabled, setGoogleLoginEnabled] = useState(true);
+  const [connectedNotice, setConnectedNotice] = useState('');
 
   // 2FA & ULA states wired from Accounts Center -> Password and Security
   const [awaitingTwoFactor, setAwaitingTwoFactor] = useState(false);
@@ -28,7 +39,25 @@ export default function LoginPage() {
   const [showManageModal, setShowManageModal] = useState(false);
   const [selectedAccountForDetail, setSelectedAccountForDetail] = useState<any>(null);
 
+  const syncConnectedExperienceSetting = useCallback(() => {
+    try {
+      const savedConnected = localStorage.getItem(CONNECTED_EXPERIENCES_KEY);
+      if (savedConnected) {
+        const parsed = JSON.parse(savedConnected);
+        setGoogleLoginEnabled(typeof parsed?.google === 'boolean' ? parsed.google : true);
+      } else {
+        setGoogleLoginEnabled(true);
+      }
+    } catch {
+      setGoogleLoginEnabled(true);
+    }
+  }, []);
+
   useEffect(() => {
+    syncConnectedExperienceSetting();
+    window.addEventListener('storage', syncConnectedExperienceSetting);
+    window.addEventListener('focus', syncConnectedExperienceSetting);
+
     try {
       const accounts = JSON.parse(localStorage.getItem('indiepulse_accounts') || '[]');
       setSavedAccounts(accounts);
@@ -57,8 +86,12 @@ export default function LoginPage() {
         }
       }
     });
-    return () => unsubscribe();
-  }, []);
+    return () => {
+      window.removeEventListener('storage', syncConnectedExperienceSetting);
+      window.removeEventListener('focus', syncConnectedExperienceSetting);
+      unsubscribe();
+    };
+  }, [syncConnectedExperienceSetting]);
 
   const readSecuritySettings = () => {
     try {
@@ -108,6 +141,7 @@ export default function LoginPage() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setTwoFactorError('');
+    setConnectedNotice('');
     try {
       const userCred = await signInWithEmailAndPassword(auth, email, password);
       const loggedUser = userCred.user;
@@ -138,6 +172,50 @@ export default function LoginPage() {
       finalizeSignInRedirect(activeEmail);
     } catch (error: any) {
       alert("Login Failed: " + error.message);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    setTwoFactorError('');
+    setConnectedNotice('');
+
+    if (!googleLoginEnabled) {
+      setConnectedNotice('Google Login is disabled in Accounts Center → Connected Experiences.');
+      return;
+    }
+
+    const provider = new GoogleAuthProvider();
+    try {
+      const result = await signInWithPopup(auth, provider);
+      const loggedUser = result.user;
+      const activeEmail = loggedUser.email || 'google-user@indiepulse.com';
+
+      const accounts = JSON.parse(localStorage.getItem('indiepulse_accounts') || '[]');
+      if (!accounts.some((acc: any) => acc.email === activeEmail)) {
+        accounts.push({
+          email: activeEmail,
+          name: loggedUser.displayName || activeEmail.split('@')[0],
+          photo: loggedUser.photoURL || `https://api.dicebear.com/7.x/bottts/svg?seed=${activeEmail}`,
+        });
+        localStorage.setItem('indiepulse_accounts', JSON.stringify(accounts));
+        setSavedAccounts(accounts);
+      }
+      localStorage.setItem('indiepulse_current_account', activeEmail);
+
+      const security = readSecuritySettings();
+      if (security.loginAlerts) {
+        recordUnrecognizedLoginAlert(activeEmail);
+      }
+
+      if (security.twoFactorEnabled) {
+        setPendingLoginEmail(activeEmail);
+        setAwaitingTwoFactor(true);
+        return;
+      }
+
+      finalizeSignInRedirect(activeEmail);
+    } catch (error: any) {
+      alert("Google Login Failed: " + error.message);
     }
   };
 
@@ -420,45 +498,92 @@ export default function LoginPage() {
           </div>
         )}
 
+        {connectedNotice && (
+          <div className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs text-left">
+            {connectedNotice}
+          </div>
+        )}
+
         {!awaitingTwoFactor ? (
-          /* Login Form */
-          <form onSubmit={handleLogin} className="flex flex-col gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">Email Address</label>
-              <input 
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Enter your email"
-                required
-                className="w-full bg-slate-950/60 border border-slate-800 rounded-xl p-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 transition-all"
-              />
+          <>
+            {/* Google SSO Button controlled by Accounts Center -> Connected Experiences */}
+            <div className="mb-4">
+              <button
+                type="button"
+                onClick={handleGoogleLogin}
+                disabled={!googleLoginEnabled}
+                className={`w-full py-3 border rounded-xl font-semibold text-xs transition-all flex items-center justify-center gap-2.5 ${
+                  googleLoginEnabled
+                    ? 'bg-slate-800/90 hover:bg-slate-800 border-slate-700 text-white cursor-pointer'
+                    : 'bg-slate-900/60 border-slate-800 text-slate-500 opacity-55 cursor-not-allowed'
+                }`}
+              >
+                <svg className="w-4 h-4" viewBox="0 0 24 24">
+                  <path
+                    fill="#4285F4"
+                    d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.13 0-5.78-2.11-6.73-4.96H1.18v3.15C3.17 21.32 7.23 24 12 24z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.27 14.24c-.25-.72-.38-1.49-.38-2.24s.13-1.52.38-2.24V6.6H1.18C.43 8.12 0 9.81 0 12s.43 3.88 1.18 5.4l4.09-3.16z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.23 0 3.17 2.68 1.18 6.6l4.09 3.15c.95-2.85 3.6-4.96 6.73-4.96z"
+                  />
+                </svg>
+                {googleLoginEnabled ? 'Continue with Google' : 'Google Login Disabled'}
+              </button>
+              {!googleLoginEnabled && (
+                <p className="text-[11px] text-amber-300 mt-1.5 text-left">
+                  Google Login is disabled in Accounts Center → Connected Experiences.
+                </p>
+              )}
             </div>
 
-            <div>
-              <div className="flex justify-between items-center mb-1.5">
-                <label className="text-xs font-semibold text-slate-300">Password</label>
-                <Link href="/forgot-password" className="text-xs text-indigo-400 hover:text-indigo-300 transition-colors">
-                  Forgot Password?
-                </Link>
+            {/* Login Form */}
+            <form onSubmit={handleLogin} className="flex flex-col gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">Email Address</label>
+                <input 
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="Enter your email"
+                  required
+                  className="w-full bg-slate-950/60 border border-slate-800 rounded-xl p-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 transition-all"
+                />
               </div>
-              <input 
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter password"
-                required
-                className="w-full bg-slate-950/60 border border-slate-800 rounded-xl p-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 transition-all"
-              />
-            </div>
 
-            <button 
-              type="submit"
-              className="w-full mt-3 py-3.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-700 hover:opacity-90 text-white font-bold rounded-xl shadow-lg shadow-indigo-600/30 transition-all text-sm cursor-pointer"
-            >
-              Sign In 🚀
-            </button>
-          </form>
+              <div>
+                <div className="flex justify-between items-center mb-1.5">
+                  <label className="text-xs font-semibold text-slate-300">Password</label>
+                  <Link href="/forgot-password" className="text-xs text-indigo-400 hover:text-indigo-300 transition-colors">
+                    Forgot Password?
+                  </Link>
+                </div>
+                <input 
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter password"
+                  required
+                  className="w-full bg-slate-950/60 border border-slate-800 rounded-xl p-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 transition-all"
+                />
+              </div>
+
+              <button 
+                type="submit"
+                className="w-full mt-3 py-3.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-700 hover:opacity-90 text-white font-bold rounded-xl shadow-lg shadow-indigo-600/30 transition-all text-sm cursor-pointer"
+              >
+                Sign In 🚀
+              </button>
+            </form>
+          </>
         ) : (
           /* 2FA Step when Two-Factor Authentication is enabled */
           <form onSubmit={handleVerifyTwoFactor} className="flex flex-col gap-4 text-left">
