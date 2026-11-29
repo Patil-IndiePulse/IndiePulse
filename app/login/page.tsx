@@ -25,6 +25,7 @@ export default function LoginPage() {
 
   // Connected Experiences state wired from Accounts Center -> Connected Experiences
   const [googleLoginEnabled, setGoogleLoginEnabled] = useState(true);
+  const [emailLoginEnabled, setEmailLoginEnabled] = useState(true);
   const [connectedNotice, setConnectedNotice] = useState('');
 
   // 2FA & ULA states wired from Accounts Center -> Password and Security
@@ -45,13 +46,17 @@ export default function LoginPage() {
       const savedConnected = localStorage.getItem(CONNECTED_EXPERIENCES_KEY);
       if (savedConnected) {
         const parsed = JSON.parse(savedConnected);
+        const isEnabled = parsed?.google === false ? false : true;
         // Only disable when explicitly set to false in Accounts Center
-        setGoogleLoginEnabled(parsed?.google === false ? false : true);
+        setGoogleLoginEnabled(isEnabled);
+        setEmailLoginEnabled(isEnabled);
       } else {
         setGoogleLoginEnabled(true);
+        setEmailLoginEnabled(true);
       }
     } catch {
       setGoogleLoginEnabled(true);
+      setEmailLoginEnabled(true);
     }
   }, []);
 
@@ -144,6 +149,12 @@ export default function LoginPage() {
     e.preventDefault();
     setTwoFactorError('');
     setConnectedNotice('');
+
+    if (!emailLoginEnabled) {
+      setConnectedNotice('Email/password sign-in paused • Manage →');
+      return;
+    }
+
     try {
       const userCred = await signInWithEmailAndPassword(auth, email, password);
       const loggedUser = userCred.user;
@@ -563,7 +574,10 @@ export default function LoginPage() {
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="Enter your email"
                   required
-                  className="w-full bg-slate-950/60 border border-slate-800 rounded-xl p-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 transition-all"
+                  disabled={!emailLoginEnabled}
+                  className={`w-full bg-slate-950/60 border border-slate-800 rounded-xl p-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 transition-all ${
+                    !emailLoginEnabled ? 'opacity-55 cursor-not-allowed' : ''
+                  }`}
                 />
               </div>
 
@@ -580,15 +594,32 @@ export default function LoginPage() {
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter password"
                   required
-                  className="w-full bg-slate-950/60 border border-slate-800 rounded-xl p-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 transition-all"
+                  disabled={!emailLoginEnabled}
+                  className={`w-full bg-slate-950/60 border border-slate-800 rounded-xl p-3 text-sm text-white placeholder-slate-600 focus:outline-none focus:border-indigo-500 transition-all ${
+                    !emailLoginEnabled ? 'opacity-55 cursor-not-allowed' : ''
+                  }`}
                 />
               </div>
 
+              {!emailLoginEnabled && (
+                <Link
+                  href={CONNECTED_EXPERIENCES_PATH}
+                  className="inline-block text-[11px] font-semibold text-orange-400 hover:text-orange-300 underline underline-offset-2 text-left transition-colors"
+                >
+                  Email/password sign-in paused • Manage →
+                </Link>
+              )}
+
               <button 
                 type="submit"
-                className="w-full mt-3 py-3.5 bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-700 hover:opacity-90 text-white font-bold rounded-xl shadow-lg shadow-indigo-600/30 transition-all text-sm cursor-pointer"
+                disabled={!emailLoginEnabled}
+                className={`w-full mt-3 py-3.5 text-white font-bold rounded-xl shadow-lg transition-all text-sm ${
+                  emailLoginEnabled
+                    ? 'bg-gradient-to-r from-indigo-600 via-purple-600 to-indigo-700 hover:opacity-90 shadow-indigo-600/30 cursor-pointer'
+                    : 'bg-slate-800 border border-slate-700 text-slate-500 opacity-55 cursor-not-allowed shadow-none'
+                }`}
               >
-                Sign In 🚀
+                {emailLoginEnabled ? 'Sign In 🚀' : 'Sign In Paused'}
               </button>
             </form>
           </>
