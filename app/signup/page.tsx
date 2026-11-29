@@ -22,19 +22,24 @@ export default function SignupPage() {
   const [password, setPassword] = useState('');
   const [signupError, setSignupError] = useState('');
   const [googleLoginEnabled, setGoogleLoginEnabled] = useState(true);
+  const [emailSignupEnabled, setEmailSignupEnabled] = useState(true);
 
   const syncConnectedExperienceSetting = useCallback(() => {
     try {
       const savedConnected = localStorage.getItem(CONNECTED_EXPERIENCES_KEY);
       if (savedConnected) {
         const parsed = JSON.parse(savedConnected);
+        const isEnabled = parsed?.google === false ? false : true;
         // Only disable when explicitly set to false in Accounts Center
-        setGoogleLoginEnabled(parsed?.google === false ? false : true);
+        setGoogleLoginEnabled(isEnabled);
+        setEmailSignupEnabled(isEnabled);
       } else {
         setGoogleLoginEnabled(true);
+        setEmailSignupEnabled(true);
       }
     } catch {
       setGoogleLoginEnabled(true);
+      setEmailSignupEnabled(true);
     }
   }, []);
 
@@ -140,6 +145,11 @@ export default function SignupPage() {
   const handleEmailSignup = async (e: React.FormEvent) => {
     e.preventDefault();
     setSignupError('');
+
+    if (!emailSignupEnabled) {
+      setSignupError('Account creation via email/password paused • Manage →');
+      return;
+    }
 
     if (password.length < 6) {
       setSignupError('Password must be at least 6 characters long for account security.');
@@ -289,7 +299,10 @@ export default function SignupPage() {
               onChange={(e) => setName(e.target.value)}
               placeholder="Enter your name" 
               required
-              className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white outline-none focus:border-indigo-500 transition-all"
+              disabled={!emailSignupEnabled}
+              className={`w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white outline-none focus:border-indigo-500 transition-all ${
+                !emailSignupEnabled ? 'opacity-55 cursor-not-allowed' : ''
+              }`}
             />
           </div>
 
@@ -301,7 +314,10 @@ export default function SignupPage() {
               onChange={(e) => setEmail(e.target.value)}
               placeholder="Enter your email" 
               required
-              className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white outline-none focus:border-indigo-500 transition-all"
+              disabled={!emailSignupEnabled}
+              className={`w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white outline-none focus:border-indigo-500 transition-all ${
+                !emailSignupEnabled ? 'opacity-55 cursor-not-allowed' : ''
+              }`}
             />
           </div>
 
@@ -313,7 +329,10 @@ export default function SignupPage() {
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Create a strong password" 
               required
-              className="w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white outline-none focus:border-indigo-500 transition-all"
+              disabled={!emailSignupEnabled}
+              className={`w-full px-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-white outline-none focus:border-indigo-500 transition-all ${
+                !emailSignupEnabled ? 'opacity-55 cursor-not-allowed' : ''
+              }`}
             />
             <div className="mt-1.5">
               <div className="flex items-center justify-between text-[11px] mb-1">
@@ -328,12 +347,26 @@ export default function SignupPage() {
               </div>
             </div>
           </div>
+
+          {!emailSignupEnabled && (
+            <Link
+              href={CONNECTED_EXPERIENCES_PATH}
+              className="inline-block text-[11px] font-semibold text-orange-400 hover:text-orange-300 underline underline-offset-2 transition-colors"
+            >
+              Account creation paused • Manage →
+            </Link>
+          )}
           
           <button 
             type="submit"
-            className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold transition-all shadow-lg shadow-blue-600/20 cursor-pointer mt-2"
+            disabled={!emailSignupEnabled}
+            className={`w-full py-2.5 text-white rounded-lg font-semibold transition-all shadow-lg mt-2 ${
+              emailSignupEnabled
+                ? 'bg-blue-600 hover:bg-blue-700 shadow-blue-600/20 cursor-pointer'
+                : 'bg-slate-800 border border-slate-700 text-slate-500 opacity-55 cursor-not-allowed shadow-none'
+            }`}
           >
-            Create account
+            {emailSignupEnabled ? 'Create account' : 'Account creation paused'}
           </button>
         </form>
 
