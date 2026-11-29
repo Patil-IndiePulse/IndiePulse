@@ -14,7 +14,7 @@ import {
 const ACCOUNT_CENTER_KEY = 'indiePulse_account_center_v1';
 const SECURITY_META_KEY = 'indiePulse_security_meta_v1';
 const CONNECTED_EXPERIENCES_KEY = 'indiePulse_connected_experiences_v1';
-const CONNECTED_EXPERIENCES_PATH = '/account-center?section=connected';
+const CONNECTED_EXPERIENCES_PATH = '/settings?section=connected';
 
 export default function SignupPage() {
   const [name, setName] = useState('');
