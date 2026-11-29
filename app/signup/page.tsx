@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { auth } from "@/app/firebase";
 import { 
@@ -13,12 +13,38 @@ import {
 
 const ACCOUNT_CENTER_KEY = 'indiePulse_account_center_v1';
 const SECURITY_META_KEY = 'indiePulse_security_meta_v1';
+const CONNECTED_EXPERIENCES_KEY = 'indiePulse_connected_experiences_v1';
 
 export default function SignupPage() {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [signupError, setSignupError] = useState('');
+  const [googleLoginEnabled, setGoogleLoginEnabled] = useState(true);
+
+  const syncConnectedExperienceSetting = useCallback(() => {
+    try {
+      const savedConnected = localStorage.getItem(CONNECTED_EXPERIENCES_KEY);
+      if (savedConnected) {
+        const parsed = JSON.parse(savedConnected);
+        setGoogleLoginEnabled(typeof parsed?.google === 'boolean' ? parsed.google : true);
+      } else {
+        setGoogleLoginEnabled(true);
+      }
+    } catch {
+      setGoogleLoginEnabled(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    syncConnectedExperienceSetting();
+    window.addEventListener('storage', syncConnectedExperienceSetting);
+    window.addEventListener('focus', syncConnectedExperienceSetting);
+    return () => {
+      window.removeEventListener('storage', syncConnectedExperienceSetting);
+      window.removeEventListener('focus', syncConnectedExperienceSetting);
+    };
+  }, [syncConnectedExperienceSetting]);
 
   // Helper function to save accounts locally so multiple accounts persist (Steam/Google style)
   const saveAccountLocally = (userEmail: string, userName: string, userPhoto: string = '') => {
@@ -139,6 +165,11 @@ export default function SignupPage() {
   // 2. Google Signup Handler
   const handleGoogleSignup = async () => {
     setSignupError('');
+    if (!googleLoginEnabled) {
+      setSignupError('Google Login is disabled in Accounts Center -> Connected Experiences.');
+      return;
+    }
+
     const provider = new GoogleAuthProvider();
     try {
       const result = await signInWithPopup(auth, provider);
@@ -191,8 +222,14 @@ export default function SignupPage() {
         {/* Social Login Buttons */}
         <div className="space-y-3 mb-6">
           <button 
+            type="button"
             onClick={handleGoogleSignup}
-            className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg font-medium text-sm transition-all flex items-center justify-center gap-3 cursor-pointer"
+            disabled={!googleLoginEnabled}
+            className={`w-full py-2.5 border rounded-lg font-medium text-sm transition-all flex items-center justify-center gap-3 ${
+              googleLoginEnabled
+                ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 cursor-pointer'
+                : 'bg-slate-900/60 border-slate-800 opacity-50 cursor-not-allowed'
+            }`}
           >
             {/* Google SVG Logo */}
             <svg className="w-4 h-4" viewBox="0 0 24 24">
@@ -213,10 +250,16 @@ export default function SignupPage() {
                 d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.23 0 3.17 2.68 1.18 6.6l4.09 3.15c.95-2.85 3.6-4.96 6.73-4.96z"
               />
             </svg>
-            Sign up with Google
+            {googleLoginEnabled ? 'Sign up with Google' : 'Google Login Disabled'}
           </button>
+          {!googleLoginEnabled && (
+            <p className="text-[11px] text-amber-300">
+              Google Login is disabled in Accounts Center → Connected Experiences.
+            </p>
+          )}
           
           <button 
+            type="button"
             onClick={handleAppleSignup}
             className="w-full py-2.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg font-medium text-sm transition-all flex items-center justify-center gap-3 cursor-pointer"
           >
