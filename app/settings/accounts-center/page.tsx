@@ -6,6 +6,7 @@ import Link from 'next/link';
 const ACCOUNT_STORAGE_KEYS = {
   CENTER_DATA: 'indiePulse_account_center_v1',
   SECURITY_META: 'indiePulse_security_meta_v1',
+  CONNECTED_EXPERIENCES: 'indiePulse_connected_experiences_v1',
   NAME: 'indiePulse_name',
   PROFILE_NAME: 'indiePulse_profile_name',
   USER_NAME: 'indiePulse_user_name',
@@ -72,6 +73,16 @@ export default function AccountsCenter() {
           loginAlerts: typeof parsedSec?.loginAlerts === 'boolean' ? parsedSec.loginAlerts : prev.loginAlerts,
           passDigest: typeof parsedSec?.passDigest === 'string' ? parsedSec.passDigest : prev.passDigest,
         }));
+      }
+
+      const savedConnected = localStorage.getItem(ACCOUNT_STORAGE_KEYS.CONNECTED_EXPERIENCES);
+      if (savedConnected) {
+        const parsedConn = JSON.parse(savedConnected);
+        setConnectedApps({
+          google: typeof parsedConn?.google === 'boolean' ? parsedConn.google : true,
+          discord: typeof parsedConn?.discord === 'boolean' ? parsedConn.discord : false,
+          github: typeof parsedConn?.github === 'boolean' ? parsedConn.github : true,
+        });
       }
     } catch (err) {
       console.error('Safe account sync notice:', err);
@@ -158,6 +169,40 @@ export default function AccountsCenter() {
     }
   };
 
+  const persistConnectedExperiencesAndBackend = async (nextConnected: {
+    google: boolean;
+    discord: boolean;
+    github: boolean;
+  }) => {
+    const payload = {
+      google: nextConnected.google,
+      discord: nextConnected.discord,
+      github: nextConnected.github,
+      updatedAt: new Date().toISOString(),
+    };
+
+    try {
+      localStorage.setItem(ACCOUNT_STORAGE_KEYS.CONNECTED_EXPERIENCES, JSON.stringify(payload));
+      window.dispatchEvent(new Event('storage'));
+    } catch (err) {
+      console.error('Failed to persist connected experiences:', err);
+    }
+
+    // Backend database sync endpoint for connected integrations & active feature states
+    try {
+      await fetch('/api/account/connected-experiences', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: profileData.email,
+          ...payload,
+        }),
+      });
+    } catch {
+      // Safe fallback: localStorage persists preferences when backend endpoint is offline
+    }
+  };
+
   const getPasswordStrength = (pwd: string) => {
     if (!pwd) return { label: 'Enter New Password', color: 'text-slate-400', width: '0%' };
     let score = 0;
@@ -208,12 +253,19 @@ export default function AccountsCenter() {
     setErrorMsg('');
     if (sectionName === 'Profile details') {
       persistProfileAndBackend(profileData);
+    } else if (sectionName === 'Connected experiences') {
+      persistConnectedExperiencesAndBackend(connectedApps);
     }
     setMessage(`${sectionName} saved successfully!`);
     setTimeout(() => setMessage(''), 3000);
   };
 
   const strength = getPasswordStrength(passData.newPass);
+  const connectedSummaryLine = [
+    connectedApps.google ? 'Google On' : 'Google Off',
+    connectedApps.discord ? 'Discord On' : 'Discord Off',
+    connectedApps.github ? 'GitHub On' : 'GitHub Off',
+  ].join(' • ');
 
   return (
     <main
@@ -327,7 +379,9 @@ export default function AccountsCenter() {
                     <p className="font-semibold text-sm text-white group-hover:text-pink-400 transition-colors text-left">
                       Connected experiences
                     </p>
-                    <p className="text-xs text-slate-400 mt-0.5 text-left">Manage linked social & gaming accounts</p>
+                    <p className="text-xs text-slate-400 mt-0.5 text-left">
+                      {connectedSummaryLine}
+                    </p>
                   </div>
                 </div>
                 <span className="text-slate-400 group-hover:text-white transition-colors text-sm shrink-0 pl-2">›</span>
@@ -570,34 +624,79 @@ export default function AccountsCenter() {
                   Connected Experiences
                 </h2>
                 <p style={{ textAlign: 'left' }} className="text-slate-400 text-xs mb-4 text-left">
-                  Manage apps and accounts linked for cross-platform sharing.
+                  Manage apps and accounts linked for cross-platform sharing. Checked turns the feature Active; unchecked turns it Disabled.
                 </p>
                 <div className="space-y-3 text-left">
                   <div className="flex items-center justify-between p-3 bg-[#070514] border border-purple-500/30 rounded-xl text-sm">
-                    <span className="text-left">Google Login</span>
+                    <div className="text-left pr-2">
+                      <span className="text-left font-semibold block">Google Login</span>
+                      <span
+                        className={`text-[11px] block text-left ${
+                          connectedApps.google ? 'text-emerald-400' : 'text-slate-400'
+                        }`}
+                      >
+                        {connectedApps.google
+                          ? 'Active • Google SSO sign-in enabled'
+                          : 'Disabled • Google SSO sign-in disabled'}
+                      </span>
+                    </div>
                     <input
                       type="checkbox"
                       checked={connectedApps.google}
-                      onChange={(e) => setConnectedApps({ ...connectedApps, google: e.target.checked })}
-                      className="w-4 h-4 accent-pink-600 cursor-pointer"
+                      onChange={(e) => {
+                        const updated = { ...connectedApps, google: e.target.checked };
+                        setConnectedApps(updated);
+                        persistConnectedExperiencesAndBackend(updated);
+                      }}
+                      className="w-4 h-4 accent-pink-600 cursor-pointer shrink-0"
                     />
                   </div>
                   <div className="flex items-center justify-between p-3 bg-[#070514] border border-purple-500/30 rounded-xl text-sm">
-                    <span className="text-left">Discord Integration</span>
+                    <div className="text-left pr-2">
+                      <span className="text-left font-semibold block">Discord Integration</span>
+                      <span
+                        className={`text-[11px] block text-left ${
+                          connectedApps.discord ? 'text-emerald-400' : 'text-slate-400'
+                        }`}
+                      >
+                        {connectedApps.discord
+                          ? 'Active • Community & playtest sync enabled'
+                          : 'Disabled • Community & playtest sync disabled'}
+                      </span>
+                    </div>
                     <input
                       type="checkbox"
                       checked={connectedApps.discord}
-                      onChange={(e) => setConnectedApps({ ...connectedApps, discord: e.target.checked })}
-                      className="w-4 h-4 accent-pink-600 cursor-pointer"
+                      onChange={(e) => {
+                        const updated = { ...connectedApps, discord: e.target.checked };
+                        setConnectedApps(updated);
+                        persistConnectedExperiencesAndBackend(updated);
+                      }}
+                      className="w-4 h-4 accent-pink-600 cursor-pointer shrink-0"
                     />
                   </div>
                   <div className="flex items-center justify-between p-3 bg-[#070514] border border-purple-500/30 rounded-xl text-sm">
-                    <span className="text-left">GitHub Account</span>
+                    <div className="text-left pr-2">
+                      <span className="text-left font-semibold block">GitHub Account</span>
+                      <span
+                        className={`text-[11px] block text-left ${
+                          connectedApps.github ? 'text-emerald-400' : 'text-slate-400'
+                        }`}
+                      >
+                        {connectedApps.github
+                          ? 'Active • Build repo & dev-log linking enabled'
+                          : 'Disabled • Build repo & dev-log linking disabled'}
+                      </span>
+                    </div>
                     <input
                       type="checkbox"
                       checked={connectedApps.github}
-                      onChange={(e) => setConnectedApps({ ...connectedApps, github: e.target.checked })}
-                      className="w-4 h-4 accent-pink-600 cursor-pointer"
+                      onChange={(e) => {
+                        const updated = { ...connectedApps, github: e.target.checked };
+                        setConnectedApps(updated);
+                        persistConnectedExperiencesAndBackend(updated);
+                      }}
+                      className="w-4 h-4 accent-pink-600 cursor-pointer shrink-0"
                     />
                   </div>
                   <button
