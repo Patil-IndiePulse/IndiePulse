@@ -14,6 +14,7 @@ import {
 const ACCOUNT_CENTER_KEY = 'indiePulse_account_center_v1';
 const SECURITY_META_KEY = 'indiePulse_security_meta_v1';
 const CONNECTED_EXPERIENCES_KEY = 'indiePulse_connected_experiences_v1';
+const CONNECTED_EXPERIENCES_PATH = '/account-center?section=connected';
 
 export default function SignupPage() {
   const [name, setName] = useState('');
@@ -27,7 +28,8 @@ export default function SignupPage() {
       const savedConnected = localStorage.getItem(CONNECTED_EXPERIENCES_KEY);
       if (savedConnected) {
         const parsed = JSON.parse(savedConnected);
-        setGoogleLoginEnabled(typeof parsed?.google === 'boolean' ? parsed.google : true);
+        // Only disable when explicitly set to false in Accounts Center
+        setGoogleLoginEnabled(parsed?.google === false ? false : true);
       } else {
         setGoogleLoginEnabled(true);
       }
@@ -166,7 +168,7 @@ export default function SignupPage() {
   const handleGoogleSignup = async () => {
     setSignupError('');
     if (!googleLoginEnabled) {
-      setSignupError('Google Login is disabled in Accounts Center -> Connected Experiences.');
+      setSignupError('Google sign-up paused • Manage →');
       return;
     }
 
@@ -214,7 +216,7 @@ export default function SignupPage() {
         <p className="text-sm text-slate-400 mb-6">Sign up to get started with IndiePulse.</p>
 
         {signupError && (
-          <div className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-medium">
+          <div className="mb-4 p-3 rounded-xl bg-orange-500/15 border border-orange-500/40 text-orange-400 text-xs font-medium">
             {signupError}
           </div>
         )}
@@ -228,7 +230,7 @@ export default function SignupPage() {
             className={`w-full py-2.5 border rounded-lg font-medium text-sm transition-all flex items-center justify-center gap-3 ${
               googleLoginEnabled
                 ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 cursor-pointer'
-                : 'bg-slate-900/60 border-slate-800 opacity-50 cursor-not-allowed'
+                : 'bg-slate-900/60 border-slate-800 opacity-55 cursor-not-allowed'
             }`}
           >
             {/* Google SVG Logo */}
@@ -250,12 +252,15 @@ export default function SignupPage() {
                 d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.23 0 3.17 2.68 1.18 6.6l4.09 3.15c.95-2.85 3.6-4.96 6.73-4.96z"
               />
             </svg>
-            {googleLoginEnabled ? 'Sign up with Google' : 'Google Login Disabled'}
+            {googleLoginEnabled ? 'Sign up with Google' : 'Google sign-up paused'}
           </button>
           {!googleLoginEnabled && (
-            <p className="text-[11px] text-amber-300">
-              Google Login is disabled in Accounts Center → Connected Experiences.
-            </p>
+            <Link
+              href={CONNECTED_EXPERIENCES_PATH}
+              className="inline-block text-[11px] font-semibold text-orange-400 hover:text-orange-300 underline underline-offset-2 transition-colors"
+            >
+              Google sign-up paused • Manage →
+            </Link>
           )}
           
           <button 
