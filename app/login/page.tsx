@@ -14,6 +14,7 @@ import {
 const SECURITY_META_KEY = 'indiePulse_security_meta_v1';
 const SECURITY_ALERTS_KEY = 'indiePulse_security_alerts_v1';
 const CONNECTED_EXPERIENCES_KEY = 'indiePulse_connected_experiences_v1';
+const CONNECTED_EXPERIENCES_PATH = '/account-center?section=connected';
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
@@ -44,7 +45,8 @@ export default function LoginPage() {
       const savedConnected = localStorage.getItem(CONNECTED_EXPERIENCES_KEY);
       if (savedConnected) {
         const parsed = JSON.parse(savedConnected);
-        setGoogleLoginEnabled(typeof parsed?.google === 'boolean' ? parsed.google : true);
+        // Only disable when explicitly set to false in Accounts Center
+        setGoogleLoginEnabled(parsed?.google === false ? false : true);
       } else {
         setGoogleLoginEnabled(true);
       }
@@ -180,7 +182,7 @@ export default function LoginPage() {
     setConnectedNotice('');
 
     if (!googleLoginEnabled) {
-      setConnectedNotice('Google Login is disabled in Accounts Center → Connected Experiences.');
+      setConnectedNotice('Google sign-in paused • Manage →');
       return;
     }
 
@@ -499,9 +501,12 @@ export default function LoginPage() {
         )}
 
         {connectedNotice && (
-          <div className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs text-left">
+          <Link
+            href={CONNECTED_EXPERIENCES_PATH}
+            className="block mb-4 p-3 rounded-xl bg-orange-500/15 border border-orange-500/40 text-orange-400 hover:text-orange-300 text-xs font-medium text-left transition-colors"
+          >
             {connectedNotice}
-          </div>
+          </Link>
         )}
 
         {!awaitingTwoFactor ? (
@@ -536,12 +541,15 @@ export default function LoginPage() {
                     d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.23 0 3.17 2.68 1.18 6.6l4.09 3.15c.95-2.85 3.6-4.96 6.73-4.96z"
                   />
                 </svg>
-                {googleLoginEnabled ? 'Continue with Google' : 'Google Login Disabled'}
+                {googleLoginEnabled ? 'Continue with Google' : 'Google sign-in paused'}
               </button>
               {!googleLoginEnabled && (
-                <p className="text-[11px] text-amber-300 mt-1.5 text-left">
-                  Google Login is disabled in Accounts Center → Connected Experiences.
-                </p>
+                <Link
+                  href={CONNECTED_EXPERIENCES_PATH}
+                  className="inline-block text-[11px] font-semibold text-orange-400 hover:text-orange-300 underline underline-offset-2 mt-1.5 text-left transition-colors"
+                >
+                  Google sign-in paused • Manage →
+                </Link>
               )}
             </div>
 
