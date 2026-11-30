@@ -7,6 +7,10 @@ const ACCOUNT_STORAGE_KEYS = {
   CENTER_DATA: 'indiePulse_account_center_v1',
   SECURITY_META: 'indiePulse_security_meta_v1',
   CONNECTED_EXPERIENCES: 'indiePulse_connected_experiences_v1',
+  PERMISSIONS_DATA: 'indiePulse_permissions_v1',
+  CAMERA_ENABLED: 'indiePulse_camera_enabled',
+  LOCATION_ENABLED: 'indiePulse_location_enabled',
+  NOTIFICATIONS_ENABLED: 'indiePulse_notifications_enabled',
   NAME: 'indiePulse_name',
   PROFILE_NAME: 'indiePulse_profile_name',
   USER_NAME: 'indiePulse_user_name',
@@ -41,6 +45,8 @@ export default function AccountsCenter() {
       const params = new URLSearchParams(window.location.search);
       if (params.get('section') === 'connected') {
         setActiveSection('connected');
+      } else if (params.get('section') === 'permissions') {
+        setActiveSection('permissions');
       }
     } catch {
       // Ignore URL query parse issues safely
@@ -94,6 +100,42 @@ export default function AccountsCenter() {
           discord: typeof parsedConn?.discord === 'boolean' ? parsedConn.discord : false,
           github: typeof parsedConn?.github === 'boolean' ? parsedConn.github : true,
         });
+      }
+
+      const savedPermissions = localStorage.getItem(ACCOUNT_STORAGE_KEYS.PERMISSIONS_DATA);
+      const camFlag = localStorage.getItem(ACCOUNT_STORAGE_KEYS.CAMERA_ENABLED);
+      const locFlag = localStorage.getItem(ACCOUNT_STORAGE_KEYS.LOCATION_ENABLED);
+      const notifFlag = localStorage.getItem(ACCOUNT_STORAGE_KEYS.NOTIFICATIONS_ENABLED);
+
+      if (savedPermissions) {
+        const parsedPerm = JSON.parse(savedPermissions);
+        const rawPerm = parsedPerm?.permissions ?? parsedPerm;
+        setPermissions({
+          camera:
+            camFlag !== null
+              ? camFlag === 'true'
+              : typeof rawPerm?.camera === 'boolean'
+              ? rawPerm.camera
+              : true,
+          location:
+            locFlag !== null
+              ? locFlag === 'true'
+              : typeof rawPerm?.location === 'boolean'
+              ? rawPerm.location
+              : false,
+          notifications:
+            notifFlag !== null
+              ? notifFlag === 'true'
+              : typeof rawPerm?.notifications === 'boolean'
+              ? rawPerm.notifications
+              : true,
+        });
+      } else if (camFlag !== null || locFlag !== null || notifFlag !== null) {
+        setPermissions((prev) => ({
+          camera: camFlag !== null ? camFlag === 'true' : prev.camera,
+          location: locFlag !== null ? locFlag === 'true' : prev.location,
+          notifications: notifFlag !== null ? notifFlag === 'true' : prev.notifications,
+        }));
       }
     } catch (err) {
       console.error('Safe account sync notice:', err);
@@ -214,6 +256,102 @@ export default function AccountsCenter() {
     }
   };
 
+  const applyPlatformPermissionLogic = (nextPermissions: {
+    camera: boolean;
+    location: boolean;
+    notifications: boolean;
+  }) => {
+    try {
+      // If Camera is unchecked/off anywhere on platform, stop any active video streams immediately
+      if (!nextPermissions.camera && typeof document !== 'undefined') {
+        const videos = document.querySelectorAll('video');
+        videos.forEach((videoEl) => {
+          const mediaStream = videoEl.srcObject as MediaStream | null;
+          if (mediaStream && typeof mediaStream.getTracks === 'function') {
+            mediaStream.getTracks().forEach((track) => track.stop());
+            videoEl.srcObject = null;
+          }
+        });
+      }
+
+      // Expose global platform permission state so any page/component can check ON/OFF status directly
+      if (typeof window !== 'undefined') {
+        (window as any).__INDIEPULSE_PERMISSIONS__ = {
+          cameraEnabled: nextPermissions.camera,
+          locationEnabled: nextPermissions.location,
+          notificationsEnabled: nextPermissions.notifications,
+        };
+        window.dispatchEvent(
+          new CustomEvent('indiepulse:permissions-changed', {
+            detail: nextPermissions,
+          })
+        );
+      }
+    } catch {
+      // Ignore platform runtime check errors safely
+    }
+  };
+
+  const persistPermissionsAndBackend = async (nextPermissions: {
+    camera: boolean;
+    location: boolean;
+    notifications: boolean;
+  }) => {
+    const payload = {
+      camera: nextPermissions.camera,
+      location: nextPermissions.location,
+      notifications: nextPermissions.notifications,
+      updatedAt: new Date().toISOString(),
+    };
+
+    applyPlatformPermissionLogic(nextPermissions);
+
+    try {
+      localStorage.setItem(ACCOUNT_STORAGE_KEYS.PERMISSIONS_DATA, JSON.stringify(payload));
+      localStorage.setItem(ACCOUNT_STORAGE_KEYS.CAMERA_ENABLED, String(nextPermissions.camera));
+      localStorage.setItem(ACCOUNT_STORAGE_KEYS.LOCATION_ENABLED, String(nextPermissions.location));
+      localStorage.setItem(ACCOUNT_STORAGE_KEYS.NOTIFICATIONS_ENABLED, String(nextPermissions.notifications));
+      window.dispatchEvent(new Event('storage'));
+    } catch (err) {
+      console.error('Failed to persist permissions:', err);
+    }
+
+    // Backend API persistence for permissions across refreshes & sessions
+    try {
+      await fetch('/api/account/permissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: profileData.email,
+          ...payload,
+        }),
+      });
+    } catch {
+      // Safe fallback: localStorage retains latest persisted state across reloads
+    }
+  };
+
+  const handlePermissionToggle = async (
+    key: 'camera' | 'location' | 'notifications',
+    checked: boolean
+  ) => {
+    setErrorMsg('');
+    const nextPermissions = { ...permissions, [key]: checked };
+    setPermissions(nextPermissions);
+
+    if (checked && key === 'notifications' && typeof Notification !== 'undefined') {
+      try {
+        if (Notification.permission === 'default') {
+          await Notification.requestPermission();
+        }
+      } catch {
+        // Ignore browser notification prompt errors safely
+      }
+    }
+
+    await persistPermissionsAndBackend(nextPermissions);
+  };
+
   const getPasswordStrength = (pwd: string) => {
     if (!pwd) return { label: 'Enter New Password', color: 'text-slate-400', width: '0%' };
     let score = 0;
@@ -266,6 +404,8 @@ export default function AccountsCenter() {
       persistProfileAndBackend(profileData);
     } else if (sectionName === 'Connected experiences') {
       persistConnectedExperiencesAndBackend(connectedApps);
+    } else if (sectionName === 'Permissions') {
+      persistPermissionsAndBackend(permissions);
     }
     setMessage(`${sectionName} saved successfully!`);
     setTimeout(() => setMessage(''), 3000);
@@ -465,7 +605,7 @@ export default function AccountsCenter() {
                 setActiveSection(null);
               }}
               className="text-pink-400 text-xs font-semibold mb-4 hover:underline flex items-center gap-1 cursor-pointer text-left"
-          >
+         >
               ← Back to Accounts Center
             </button>
 
@@ -735,7 +875,7 @@ export default function AccountsCenter() {
                     <input
                       type="checkbox"
                       checked={permissions.camera}
-                      onChange={(e) => setPermissions({ ...permissions, camera: e.target.checked })}
+                      onChange={(e) => handlePermissionToggle('camera', e.target.checked)}
                       className="w-4 h-4 accent-pink-600 cursor-pointer"
                     />
                   </div>
@@ -744,7 +884,7 @@ export default function AccountsCenter() {
                     <input
                       type="checkbox"
                       checked={permissions.location}
-                      onChange={(e) => setPermissions({ ...permissions, location: e.target.checked })}
+                      onChange={(e) => handlePermissionToggle('location', e.target.checked)}
                       className="w-4 h-4 accent-pink-600 cursor-pointer"
                     />
                   </div>
@@ -753,7 +893,7 @@ export default function AccountsCenter() {
                     <input
                       type="checkbox"
                       checked={permissions.notifications}
-                      onChange={(e) => setPermissions({ ...permissions, notifications: e.target.checked })}
+                      onChange={(e) => handlePermissionToggle('notifications', e.target.checked)}
                       className="w-4 h-4 accent-pink-600 cursor-pointer"
                     />
                   </div>
