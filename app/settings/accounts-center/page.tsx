@@ -39,7 +39,7 @@ export default function AccountsCenter() {
   });
   const [dataControls, setDataControls] = useState({
     gameplayAnalyticsEnabled: true,
-    approxRegionLabel: 'Not detected yet (Default Region)',
+    approxRegionLabel: 'Not detected yet • Default Server',
     lastSyncedAt: 'Not saved yet',
   });
   const [browserStatuses, setBrowserStatuses] = useState({
@@ -462,19 +462,34 @@ export default function AccountsCenter() {
     }
   };
 
+  const getSuggestedServerFromCoords = (lat: number, lon: number) => {
+    // Broad regional server suggestion for low-ping matchmaking
+    if (lat >= 6 && lat <= 37 && lon >= 68 && lon <= 98) {
+      return 'India / Asia-South Relay (Low-Ping)';
+    }
+    if (lon >= 60 && lon <= 145) {
+      return 'Asia-Pacific Relay';
+    }
+    if (lon >= -15 && lon <= 45) {
+      return 'Europe Central Relay';
+    }
+    return 'Global Auto-Relay';
+  };
+
   const handleToggleLocationPermission = (checked: boolean) => {
     setErrorMsg('');
     const nextControls = !checked
-      ? { ...dataControls, approxRegionLabel: 'Location Off (Default Server / Region)' }
+      ? { ...dataControls, approxRegionLabel: 'Location Off • Default Global Server' }
       : dataControls;
     if (!checked) {
       setDataControls(nextControls);
     } else if (typeof navigator !== 'undefined' && navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
-          const lat = pos.coords.latitude.toFixed(2);
-          const lon = pos.coords.longitude.toFixed(2);
-          const regionText = `Approx. Region (~${lat}°, ${lon}°) • Low-Ping Ready`;
+          const latNum = Number(pos.coords.latitude.toFixed(2));
+          const lonNum = Number(pos.coords.longitude.toFixed(2));
+          const serverRelay = getSuggestedServerFromCoords(latNum, lonNum);
+          const regionText = `Approx. (${latNum}°, ${lonNum}°) • ${serverRelay}`;
           const updatedCtrl = { ...dataControls, approxRegionLabel: regionText };
           setDataControls(updatedCtrl);
           setBrowserStatuses((prev) => ({ ...prev, location: 'Allowed' }));
@@ -505,17 +520,18 @@ export default function AccountsCenter() {
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        const lat = pos.coords.latitude.toFixed(2);
-        const lon = pos.coords.longitude.toFixed(2);
-        const regionText = `Approx. Region (~${lat}°, ${lon}°) • Nearest Server Matched`;
+        const latNum = Number(pos.coords.latitude.toFixed(2));
+        const lonNum = Number(pos.coords.longitude.toFixed(2));
+        const serverRelay = getSuggestedServerFromCoords(latNum, lonNum);
+        const regionText = `Approx. (${latNum}°, ${lonNum}°) • ${serverRelay}`;
         const updatedCtrl = { ...dataControls, approxRegionLabel: regionText };
         const updatedPerm = { ...permissions, location: true };
         setPermissions(updatedPerm);
         setDataControls(updatedCtrl);
         setBrowserStatuses((prev) => ({ ...prev, location: 'Allowed' }));
         persistPermissionsAndBackend(updatedPerm, notificationCategories, updatedCtrl);
-        setMessage('Approximate location updated & saved.');
-        setTimeout(() => setMessage(''), 3000);
+        setMessage(`Detected ${regionText}`);
+        setTimeout(() => setMessage(''), 3500);
       },
       (err) => {
         if (err.code === err.PERMISSION_DENIED) {
@@ -551,66 +567,37 @@ export default function AccountsCenter() {
     persistPermissionsAndBackend(nextPerm, notificationCategories, dataControls);
   };
 
-  const handleDownloadMyData = () => {
-    setErrorMsg('');
-    try {
-      const exportPayload = {
-        exportedAt: new Date().toISOString(),
-        platform: 'IndiePulse',
-        profile: profileData,
-        security: {
-          lastChangedAt: securityMeta.lastChangedAt,
-          twoFactorEnabled: securityMeta.twoFactorEnabled,
-          loginAlerts: securityMeta.loginAlerts,
-        },
-        connectedExperiences: connectedApps,
-        permissions,
-        notificationCategories,
-        dataControls,
-      };
-      const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `indiepulse-my-data-${Date.now()}.json`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      setMessage('Your account & permission data JSON has been downloaded.');
-      setTimeout(() => setMessage(''), 3500);
-    } catch {
-      setErrorMsg('Unable to generate data export file right now.');
-    }
-  };
-
-  const handleClearActivityCache = async () => {
+  const handleSendTestNotification = async () => {
     setErrorMsg('');
     setMessage('');
-    stopCameraStream();
-    try {
-      localStorage.removeItem('indiePulse_security_alerts_v1');
-      const resetControls = {
-        ...dataControls,
-        approxRegionLabel: 'Cleared • Default Region',
-        lastSyncedAt: new Date().toLocaleString(),
-      };
-      setDataControls(resetControls);
-      await persistPermissionsAndBackend(permissions, notificationCategories, resetControls);
-      try {
-        await fetch('/api/account/data', {
-          method: 'DELETE',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: profileData.email, action: 'clear_activity_cache' }),
-        });
-      } catch {
-        // Safe fallback when backend route is offline
-      }
-      setMessage('Activity & cache cleared and persisted.');
-      setTimeout(() => setMessage(''), 3500);
-    } catch {
-      setErrorMsg('Failed to clear activity cache.');
+    if (!permissions.notifications) {
+      setErrorMsg('Turn on Push Notifications first to test alerts.');
+      return;
     }
+    if (typeof Notification === 'undefined') {
+      setMessage('Push alert preferences saved for your IndiePulse session.');
+      setTimeout(() => setMessage(''), 3000);
+      return;
+    }
+    try {
+      let perm = Notification.permission;
+      if (perm === 'default') {
+        perm = await Notification.requestPermission();
+      }
+      if (perm === 'granted') {
+        setBrowserStatuses((prev) => ({ ...prev, notifications: 'Allowed' }));
+        new Notification('IndiePulse Alerts', {
+          body: 'Push notifications are active for game updates, invites & tournaments.',
+        });
+        setMessage('Test push notification sent.');
+      } else if (perm === 'denied') {
+        setBrowserStatuses((prev) => ({ ...prev, notifications: 'Blocked in Browser' }));
+        setErrorMsg('Blocked in browser settings.');
+      }
+    } catch {
+      setMessage('Notification status checked.');
+    }
+    setTimeout(() => setMessage(''), 3000);
   };
 
   const getPasswordStrength = (pwd: string) => {
@@ -822,7 +809,7 @@ export default function AccountsCenter() {
                       Your information and permissions
                     </p>
                     <p className="text-xs text-slate-400 mt-0.5 text-left">
-                      {permissionsSummaryLine} • Data & Alerts
+                      {permissionsSummaryLine} • App permissions
                     </p>
                   </div>
                 </div>
@@ -1137,23 +1124,44 @@ export default function AccountsCenter() {
 
             {activeSection === 'permissions' && (
               <div style={{ textAlign: 'left' }} className="text-left">
-                <h2 style={{ textAlign: 'left' }} className="text-lg font-bold mb-1 text-white text-left">
-                  Information and Permissions
-                </h2>
-                <p style={{ textAlign: 'left' }} className="text-slate-400 text-xs mb-4 text-left">
-                  Control what platform features can access. Saved settings persist across refreshes (Last saved: {dataControls.lastSyncedAt}).
-                </p>
+                <div className="flex items-start justify-between gap-3 mb-5">
+                  <div>
+                    <h2 style={{ textAlign: 'left' }} className="text-lg font-bold text-white text-left">
+                      Information and Permissions
+                    </h2>
+                    <p style={{ textAlign: 'left' }} className="text-slate-400 text-xs mt-0.5 text-left">
+                      Clean controls for camera, location & alerts • Saved: {dataControls.lastSyncedAt}
+                    </p>
+                  </div>
+                </div>
 
-                <div className="space-y-3 text-left">
-                  {/* 1. Camera Access */}
-                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-sm space-y-2">
-                    <div className="flex items-center justify-between">
-                      <div className="text-left pr-2">
-                        <span className="text-left font-semibold block text-white">Camera Access</span>
-                        <span className="text-[11px] text-slate-400 block text-left">
-                          Used for live streams, profile avatars, and QR logins. Never runs in background when idle.
+                <div className="space-y-4 text-left">
+                  {/* 1. Camera Access Card */}
+                  <div className="p-4 bg-[#070514]/90 border border-purple-500/30 rounded-2xl space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-8 h-8 rounded-xl bg-pink-500/15 border border-pink-500/30 flex items-center justify-center text-sm shrink-0">
+                          📷
                         </span>
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-semibold text-sm text-white">Camera Access</span>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                permissions.camera
+                                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                  : 'bg-slate-800 text-slate-400 border border-slate-700'
+                              }`}
+                            >
+                              {permissions.camera ? 'Active' : 'Off'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            Live streams, avatars & QR sign-in • Browser: {browserStatuses.camera}
+                          </p>
+                        </div>
                       </div>
+
                       <input
                         type="checkbox"
                         checked={permissions.camera}
@@ -1161,40 +1169,59 @@ export default function AccountsCenter() {
                         className="w-4 h-4 accent-pink-600 cursor-pointer shrink-0"
                       />
                     </div>
-                    <div className="flex items-center justify-between pt-1 border-t border-purple-900/40 text-[11px]">
-                      <span className="text-pink-300 font-medium">
-                        Status: {permissions.camera ? 'Active' : 'Paused'} • Browser: {browserStatuses.camera}
+
+                    <div className="flex items-center justify-between pt-2.5 border-t border-purple-900/40 gap-2">
+                      <span className="text-[11px] text-slate-400">
+                        Only runs when triggered; stops when idle.
                       </span>
                       <button
                         type="button"
                         onClick={handleTestOnDemandCamera}
-                        className="px-2.5 py-1 rounded-lg bg-purple-950/70 hover:bg-purple-900/70 border border-purple-500/40 text-pink-300 font-semibold cursor-pointer"
+                        className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-purple-700/80 to-pink-700/80 hover:from-purple-600 hover:to-pink-600 border border-purple-400/30 text-white text-xs font-semibold transition cursor-pointer shrink-0"
                       >
                         {cameraPreviewActive ? 'Stop Camera' : 'Test On-Demand'}
                       </button>
                     </div>
+
                     {cameraPreviewActive && (
-                      <div className="pt-2">
+                      <div className="pt-1">
                         <video
                           ref={cameraVideoRef}
                           autoPlay
                           playsInline
                           muted
-                          className="w-full max-h-40 rounded-lg border border-pink-500/40 bg-black object-cover"
+                          className="w-full max-h-44 rounded-xl border border-pink-500/40 bg-black object-cover"
                         />
                       </div>
                     )}
                   </div>
 
-                  {/* 2. Location Services (Geo-location) */}
-                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-sm space-y-2">
-                    <div className="flex items-center justify-between">
-                      <div className="text-left pr-2">
-                        <span className="text-left font-semibold block text-white">Location Services (Geo-location)</span>
-                        <span className="text-[11px] text-slate-400 block text-left">
-                          Approximate city/region for low-ping servers, regional leaderboards & tournaments. Turning off never blocks games or login.
+                  {/* 2. Location Services (Geo-location) Card */}
+                  <div className="p-4 bg-[#070514]/90 border border-purple-500/30 rounded-2xl space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-8 h-8 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-sm shrink-0">
+                          📍
                         </span>
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-semibold text-sm text-white">Location Services</span>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                permissions.location
+                                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                  : 'bg-slate-800 text-slate-400 border border-slate-700'
+                              }`}
+                            >
+                              {permissions.location ? 'Active' : 'Off'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            Approx. region for low-ping servers & leaderboards • Browser: {browserStatuses.location}
+                          </p>
+                        </div>
                       </div>
+
                       <input
                         type="checkbox"
                         checked={permissions.location}
@@ -1202,29 +1229,56 @@ export default function AccountsCenter() {
                         className="w-4 h-4 accent-pink-600 cursor-pointer shrink-0"
                       />
                     </div>
-                    <div className="flex items-center justify-between pt-1 border-t border-purple-900/40 text-[11px] gap-2">
-                      <span className="text-emerald-300 font-medium truncate">
-                        {dataControls.approxRegionLabel} • Browser: {browserStatuses.location}
-                      </span>
+
+                    <div className="p-2.5 rounded-xl bg-[#120e26] border border-purple-500/20 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-[10px] uppercase tracking-wider font-bold text-pink-400">
+                          Detected Region & Relay
+                        </p>
+                        <p className="text-xs font-semibold text-emerald-300 mt-0.5 break-words">
+                          {dataControls.approxRegionLabel}
+                        </p>
+                      </div>
                       <button
                         type="button"
                         onClick={handleDetectApproximateLocation}
-                        className="px-2.5 py-1 rounded-lg bg-purple-950/70 hover:bg-purple-900/70 border border-purple-500/40 text-pink-300 font-semibold cursor-pointer shrink-0"
+                        className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-purple-700/80 to-pink-700/80 hover:from-purple-600 hover:to-pink-600 border border-purple-400/30 text-white text-xs font-semibold transition cursor-pointer shrink-0"
                       >
                         Detect Approx.
                       </button>
                     </div>
+
+                    <p className="text-[11px] text-slate-400">
+                      Turning off never blocks games or login.
+                    </p>
                   </div>
 
-                  {/* 3. Push Notifications + Categories */}
-                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-sm space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div className="text-left pr-2">
-                        <span className="text-left font-semibold block text-white">Push Notifications</span>
-                        <span className="text-[11px] text-slate-400 block text-left">
-                          Real-time invites, chat alerts, game drops & updates • Browser: {browserStatuses.notifications}
+                  {/* 3. Push Notifications Card */}
+                  <div className="p-4 bg-[#070514]/90 border border-purple-500/30 rounded-2xl space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-8 h-8 rounded-xl bg-purple-500/15 border border-purple-500/30 flex items-center justify-center text-sm shrink-0">
+                          🔔
                         </span>
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-semibold text-sm text-white">Push Notifications</span>
+                            <span
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                                permissions.notifications
+                                  ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                                  : 'bg-slate-800 text-slate-400 border border-slate-700'
+                              }`}
+                            >
+                              {permissions.notifications ? 'Active' : 'Off'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            Match invites, chat, game drops & events • Browser: {browserStatuses.notifications}
+                          </p>
+                        </div>
                       </div>
+
                       <input
                         type="checkbox"
                         checked={permissions.notifications}
@@ -1233,12 +1287,21 @@ export default function AccountsCenter() {
                       />
                     </div>
 
-                    <div className="pl-2 border-l-2 border-pink-500/40 space-y-2 text-xs">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-pink-400">
-                        NOTIFICATION CATEGORIES
-                      </p>
+                    <div className="pt-2.5 border-t border-purple-900/40 space-y-2 text-xs">
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-pink-400">
+                          Alert Categories
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleSendTestNotification}
+                          className="px-3 py-1 rounded-lg bg-[#120e26] hover:bg-purple-950/60 border border-purple-500/30 text-[11px] font-semibold text-pink-300 cursor-pointer"
+                        >
+                          Test Alert
+                        </button>
+                      </div>
 
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between py-1">
                         <span className="text-slate-200">Friend & Chat Alerts</span>
                         <input
                           type="checkbox"
@@ -1253,7 +1316,7 @@ export default function AccountsCenter() {
                         />
                       </div>
 
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between py-1">
                         <span className="text-slate-200">Game Releases & Updates</span>
                         <input
                           type="checkbox"
@@ -1268,7 +1331,7 @@ export default function AccountsCenter() {
                         />
                       </div>
 
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between py-1">
                         <span className="text-slate-200">Tournaments & Events</span>
                         <input
                           type="checkbox"
@@ -1283,7 +1346,7 @@ export default function AccountsCenter() {
                         />
                       </div>
 
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between py-1">
                         <span className="text-slate-200">Promotions / Offers</span>
                         <input
                           type="checkbox"
@@ -1300,51 +1363,10 @@ export default function AccountsCenter() {
                     </div>
                   </div>
 
-                  {/* 4. Data & Privacy Controls */}
-                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-sm space-y-2.5">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-pink-400">
-                      DATA & PRIVACY CONTROLS
-                    </p>
-                    <p className="text-[11px] text-slate-400 leading-relaxed">
-                      How your gameplay & activity data is used: Helps save game progress, leaderboards, and performance diagnostics.
-                    </p>
-
-                    <div className="flex items-center justify-between pt-1">
-                      <span className="text-xs font-medium text-slate-200">Gameplay & Activity Telemetry</span>
-                      <input
-                        type="checkbox"
-                        checked={dataControls.gameplayAnalyticsEnabled}
-                        onChange={(e) => {
-                          const updatedCtrl = { ...dataControls, gameplayAnalyticsEnabled: e.target.checked };
-                          setDataControls(updatedCtrl);
-                          persistPermissionsAndBackend(permissions, notificationCategories, updatedCtrl);
-                        }}
-                        className="w-4 h-4 accent-pink-600 cursor-pointer"
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap gap-2 pt-2">
-                      <button
-                        type="button"
-                        onClick={handleDownloadMyData}
-                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white cursor-pointer"
-                      >
-                        Download My Data
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleClearActivityCache}
-                        className="px-3 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/60 border border-rose-500/40 text-xs font-semibold text-rose-200 cursor-pointer"
-                      >
-                        Clear Activity / Cache
-                      </button>
-                    </div>
-                  </div>
-
                   <button
                     type="button"
                     onClick={() => handleSave('Permissions')}
-                    className="w-full py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 rounded-xl font-bold text-xs transition mt-4 cursor-pointer shadow-md text-center"
+                    className="w-full py-3 bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 rounded-xl font-bold text-xs transition mt-2 cursor-pointer shadow-[0_0_20px_rgba(236,72,153,0.3)] text-center"
                   >
                     Save Permissions
                   </button>
