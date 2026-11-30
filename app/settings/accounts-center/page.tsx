@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 
 const ACCOUNT_STORAGE_KEYS = {
   CENTER_DATA: 'indiePulse_account_center_v1',
   SECURITY_META: 'indiePulse_security_meta_v1',
   CONNECTED_EXPERIENCES: 'indiePulse_connected_experiences_v1',
+  PERMISSIONS_DATA: 'indiePulse_permissions_v1',
   NAME: 'indiePulse_name',
   PROFILE_NAME: 'indiePulse_profile_name',
   USER_NAME: 'indiePulse_user_name',
@@ -30,22 +31,114 @@ export default function AccountsCenter() {
   });
   const [connectedApps, setConnectedApps] = useState({ google: true, discord: false, github: true });
   const [permissions, setPermissions] = useState({ camera: true, location: false, notifications: true });
+  const [notificationCategories, setNotificationCategories] = useState({
+    friendChatAlerts: true,
+    gameReleasesUpdates: true,
+    tournamentsEvents: true,
+    promotionsOffers: false,
+  });
+  const [dataControls, setDataControls] = useState({
+    gameplayAnalyticsEnabled: true,
+    approxRegionLabel: 'Not detected yet (Default Region)',
+    lastSyncedAt: 'Not saved yet',
+  });
+  const [browserStatuses, setBrowserStatuses] = useState({
+    camera: 'Not Requested',
+    location: 'Not Requested',
+    notifications: 'Not Requested',
+  });
+  const [cameraPreviewActive, setCameraPreviewActive] = useState(false);
+  const cameraVideoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+
   const [adPrefs, setAdPrefs] = useState({ personalizedAds: true, sensitiveContent: false });
   const [accountsList, setAccountsList] = useState([{ id: 1, name: 'IndiePulse Main Account', type: 'Primary' }]);
 
   const [message, setMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
+  const stopCameraStream = useCallback(() => {
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((track) => track.stop());
+      cameraStreamRef.current = null;
+    }
+    if (cameraVideoRef.current) {
+      cameraVideoRef.current.srcObject = null;
+    }
+    setCameraPreviewActive(false);
+  }, []);
+
+  const refreshBrowserPermissionStatuses = useCallback(async () => {
+    const nextStatuses = {
+      camera: 'Not Requested',
+      location: 'Not Requested',
+      notifications: 'Not Requested',
+    };
+
+    try {
+      if (typeof Notification !== 'undefined') {
+        if (Notification.permission === 'granted') nextStatuses.notifications = 'Allowed';
+        else if (Notification.permission === 'denied') nextStatuses.notifications = 'Blocked in Browser';
+        else nextStatuses.notifications = 'Not Requested';
+      }
+    } catch {
+      // Ignore notification API errors safely
+    }
+
+    try {
+      if (typeof navigator !== 'undefined' && navigator.permissions && navigator.permissions.query) {
+        try {
+          const camPerm = await navigator.permissions.query({ name: 'camera' as PermissionName });
+          if (camPerm.state === 'granted') nextStatuses.camera = 'Allowed';
+          else if (camPerm.state === 'denied') nextStatuses.camera = 'Blocked in Browser';
+          else nextStatuses.camera = 'Not Requested';
+        } catch {
+          nextStatuses.camera = typeof navigator.mediaDevices !== 'undefined' ? 'Ready on Demand' : 'Not Requested';
+        }
+
+        try {
+          const locPerm = await navigator.permissions.query({ name: 'geolocation' as PermissionName });
+          if (locPerm.state === 'granted') nextStatuses.location = 'Allowed';
+          else if (locPerm.state === 'denied') nextStatuses.location = 'Blocked in Browser';
+          else nextStatuses.location = 'Not Requested';
+        } catch {
+          nextStatuses.location = typeof navigator.geolocation !== 'undefined' ? 'Ready on Demand' : 'Not Requested';
+        }
+      }
+    } catch {
+      // Ignore permissions query issues on unsupported browsers
+    }
+
+    setBrowserStatuses(nextStatuses);
+  }, []);
+
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('section') === 'connected') {
+      const secParam = params.get('section');
+      if (secParam === 'connected') {
         setActiveSection('connected');
+      } else if (secParam === 'permissions') {
+        setActiveSection('permissions');
       }
     } catch {
       // Ignore URL query parse issues safely
     }
   }, []);
+
+  useEffect(() => {
+    if (activeSection !== 'permissions') {
+      stopCameraStream();
+    } else {
+      refreshBrowserPermissionStatuses();
+    }
+  }, [activeSection, stopCameraStream, refreshBrowserPermissionStatuses]);
+
+  useEffect(() => {
+    return () => {
+      stopCameraStream();
+    };
+  }, [stopCameraStream]);
 
   const syncAccountDataFromStorage = useCallback(() => {
     try {
@@ -95,6 +188,56 @@ export default function AccountsCenter() {
           github: typeof parsedConn?.github === 'boolean' ? parsedConn.github : true,
         });
       }
+
+      const savedPermissions = localStorage.getItem(ACCOUNT_STORAGE_KEYS.PERMISSIONS_DATA);
+      if (savedPermissions) {
+        const parsedPerm = JSON.parse(savedPermissions);
+        if (parsedPerm?.permissions) {
+          setPermissions({
+            camera: typeof parsedPerm.permissions.camera === 'boolean' ? parsedPerm.permissions.camera : true,
+            location: typeof parsedPerm.permissions.location === 'boolean' ? parsedPerm.permissions.location : false,
+            notifications:
+              typeof parsedPerm.permissions.notifications === 'boolean' ? parsedPerm.permissions.notifications : true,
+          });
+        }
+        if (parsedPerm?.notificationCategories) {
+          setNotificationCategories({
+            friendChatAlerts:
+              typeof parsedPerm.notificationCategories.friendChatAlerts === 'boolean'
+                ? parsedPerm.notificationCategories.friendChatAlerts
+                : true,
+            gameReleasesUpdates:
+              typeof parsedPerm.notificationCategories.gameReleasesUpdates === 'boolean'
+                ? parsedPerm.notificationCategories.gameReleasesUpdates
+                : true,
+            tournamentsEvents:
+              typeof parsedPerm.notificationCategories.tournamentsEvents === 'boolean'
+                ? parsedPerm.notificationCategories.tournamentsEvents
+                : true,
+            promotionsOffers:
+              typeof parsedPerm.notificationCategories.promotionsOffers === 'boolean'
+                ? parsedPerm.notificationCategories.promotionsOffers
+                : false,
+          });
+        }
+        if (parsedPerm?.dataControls) {
+          setDataControls((prev) => ({
+            gameplayAnalyticsEnabled:
+              typeof parsedPerm.dataControls.gameplayAnalyticsEnabled === 'boolean'
+                ? parsedPerm.dataControls.gameplayAnalyticsEnabled
+                : prev.gameplayAnalyticsEnabled,
+            approxRegionLabel:
+              typeof parsedPerm.dataControls.approxRegionLabel === 'string' &&
+              parsedPerm.dataControls.approxRegionLabel.trim()
+                ? parsedPerm.dataControls.approxRegionLabel
+                : prev.approxRegionLabel,
+            lastSyncedAt:
+              typeof parsedPerm.dataControls.lastSyncedAt === 'string' && parsedPerm.dataControls.lastSyncedAt.trim()
+                ? parsedPerm.dataControls.lastSyncedAt
+                : prev.lastSyncedAt,
+          }));
+        }
+      }
     } catch (err) {
       console.error('Safe account sync notice:', err);
     }
@@ -102,13 +245,14 @@ export default function AccountsCenter() {
 
   useEffect(() => {
     syncAccountDataFromStorage();
+    refreshBrowserPermissionStatuses();
     window.addEventListener('storage', syncAccountDataFromStorage);
     window.addEventListener('focus', syncAccountDataFromStorage);
     return () => {
       window.removeEventListener('storage', syncAccountDataFromStorage);
       window.removeEventListener('focus', syncAccountDataFromStorage);
     };
-  }, [syncAccountDataFromStorage]);
+  }, [syncAccountDataFromStorage, refreshBrowserPermissionStatuses]);
 
   const persistProfileAndBackend = async (nextProfile: { name: string; email: string; bio: string }) => {
     const cleanName = nextProfile.name.trim() || 'Indie Creator';
@@ -214,6 +358,261 @@ export default function AccountsCenter() {
     }
   };
 
+  const persistPermissionsAndBackend = async (
+    nextPermissions = permissions,
+    nextCategories = notificationCategories,
+    nextDataControls = dataControls
+  ) => {
+    const savedAtLabel = new Date().toLocaleString();
+    const updatedControls = {
+      ...nextDataControls,
+      lastSyncedAt: savedAtLabel,
+    };
+
+    const fullPayload = {
+      permissions: nextPermissions,
+      notificationCategories: nextCategories,
+      dataControls: updatedControls,
+      updatedAt: new Date().toISOString(),
+    };
+
+    setDataControls(updatedControls);
+
+    try {
+      localStorage.setItem(ACCOUNT_STORAGE_KEYS.PERMISSIONS_DATA, JSON.stringify(fullPayload));
+      window.dispatchEvent(new Event('storage'));
+    } catch (err) {
+      console.error('Failed to persist permissions & data settings:', err);
+    }
+
+    // Backend API persistence for permissions, notification categories & data controls
+    try {
+      await fetch('/api/account/permissions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: profileData.email,
+          ...fullPayload,
+        }),
+      });
+    } catch {
+      // Safe fallback: localStorage retains latest persisted state across reloads
+    }
+  };
+
+  const handleToggleCameraPermission = async (checked: boolean) => {
+    setErrorMsg('');
+    if (!checked) {
+      stopCameraStream();
+    } else if (typeof navigator !== 'undefined' && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        // Immediately release hardware stream so camera never stays active in background
+        stream.getTracks().forEach((track) => track.stop());
+        setBrowserStatuses((prev) => ({ ...prev, camera: 'Allowed' }));
+      } catch (err: any) {
+        if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+          setBrowserStatuses((prev) => ({ ...prev, camera: 'Blocked in Browser' }));
+          setErrorMsg('Camera access is blocked in browser settings. You can still save preference or enable in browser.');
+        } else {
+          setBrowserStatuses((prev) => ({ ...prev, camera: 'Ready on Demand' }));
+        }
+      }
+    }
+    const nextPerm = { ...permissions, camera: checked };
+    setPermissions(nextPerm);
+    persistPermissionsAndBackend(nextPerm, notificationCategories, dataControls);
+  };
+
+  const handleTestOnDemandCamera = async () => {
+    setErrorMsg('');
+    setMessage('');
+    if (cameraPreviewActive) {
+      stopCameraStream();
+      setMessage('On-demand camera stream stopped (background camera off).');
+      setTimeout(() => setMessage(''), 3000);
+      return;
+    }
+    if (!permissions.camera) {
+      setErrorMsg('Enable Camera Access first to test on-demand camera.');
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setErrorMsg('Camera API is not supported on this device/browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      cameraStreamRef.current = stream;
+      setCameraPreviewActive(true);
+      setBrowserStatuses((prev) => ({ ...prev, camera: 'Allowed' }));
+      setTimeout(() => {
+        if (cameraVideoRef.current) {
+          cameraVideoRef.current.srcObject = stream;
+          cameraVideoRef.current.play().catch(() => {});
+        }
+      }, 50);
+    } catch (err: any) {
+      if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+        setBrowserStatuses((prev) => ({ ...prev, camera: 'Blocked in Browser' }));
+        setErrorMsg('Blocked in browser settings. Allow Camera in browser site settings to test.');
+      } else {
+        setErrorMsg('Unable to start camera right now.');
+      }
+    }
+  };
+
+  const handleToggleLocationPermission = (checked: boolean) => {
+    setErrorMsg('');
+    const nextControls = !checked
+      ? { ...dataControls, approxRegionLabel: 'Location Off (Default Server / Region)' }
+      : dataControls;
+    if (!checked) {
+      setDataControls(nextControls);
+    } else if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos.coords.latitude.toFixed(2);
+          const lon = pos.coords.longitude.toFixed(2);
+          const regionText = `Approx. Region (~${lat}°, ${lon}°) • Low-Ping Ready`;
+          const updatedCtrl = { ...dataControls, approxRegionLabel: regionText };
+          setDataControls(updatedCtrl);
+          setBrowserStatuses((prev) => ({ ...prev, location: 'Allowed' }));
+          persistPermissionsAndBackend({ ...permissions, location: true }, notificationCategories, updatedCtrl);
+        },
+        (err) => {
+          if (err.code === err.PERMISSION_DENIED) {
+            setBrowserStatuses((prev) => ({ ...prev, location: 'Blocked in Browser' }));
+            setErrorMsg('Location blocked in browser settings. Gameplay and login remain unaffected.');
+          } else {
+            setBrowserStatuses((prev) => ({ ...prev, location: 'Ready on Demand' }));
+          }
+        },
+        { enableHighAccuracy: false, timeout: 6000 }
+      );
+    }
+    const nextPerm = { ...permissions, location: checked };
+    setPermissions(nextPerm);
+    persistPermissionsAndBackend(nextPerm, notificationCategories, nextControls);
+  };
+
+  const handleDetectApproximateLocation = () => {
+    setErrorMsg('');
+    setMessage('');
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setErrorMsg('Geo-location is not supported on this browser.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude.toFixed(2);
+        const lon = pos.coords.longitude.toFixed(2);
+        const regionText = `Approx. Region (~${lat}°, ${lon}°) • Nearest Server Matched`;
+        const updatedCtrl = { ...dataControls, approxRegionLabel: regionText };
+        const updatedPerm = { ...permissions, location: true };
+        setPermissions(updatedPerm);
+        setDataControls(updatedCtrl);
+        setBrowserStatuses((prev) => ({ ...prev, location: 'Allowed' }));
+        persistPermissionsAndBackend(updatedPerm, notificationCategories, updatedCtrl);
+        setMessage('Approximate location updated & saved.');
+        setTimeout(() => setMessage(''), 3000);
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setBrowserStatuses((prev) => ({ ...prev, location: 'Blocked in Browser' }));
+          setErrorMsg('Blocked in browser settings. You can still play games and log in normally.');
+        } else {
+          setErrorMsg('Could not fetch approximate location right now.');
+        }
+      },
+      { enableHighAccuracy: false, timeout: 6000 }
+    );
+  };
+
+  const handleToggleNotificationsPermission = async (checked: boolean) => {
+    setErrorMsg('');
+    if (checked && typeof Notification !== 'undefined') {
+      try {
+        const result = await Notification.requestPermission();
+        if (result === 'granted') {
+          setBrowserStatuses((prev) => ({ ...prev, notifications: 'Allowed' }));
+        } else if (result === 'denied') {
+          setBrowserStatuses((prev) => ({ ...prev, notifications: 'Blocked in Browser' }));
+          setErrorMsg('Blocked in browser settings. Enable notifications in browser site settings for alerts.');
+        } else {
+          setBrowserStatuses((prev) => ({ ...prev, notifications: 'Not Requested' }));
+        }
+      } catch {
+        // Ignore permission prompt errors safely
+      }
+    }
+    const nextPerm = { ...permissions, notifications: checked };
+    setPermissions(nextPerm);
+    persistPermissionsAndBackend(nextPerm, notificationCategories, dataControls);
+  };
+
+  const handleDownloadMyData = () => {
+    setErrorMsg('');
+    try {
+      const exportPayload = {
+        exportedAt: new Date().toISOString(),
+        platform: 'IndiePulse',
+        profile: profileData,
+        security: {
+          lastChangedAt: securityMeta.lastChangedAt,
+          twoFactorEnabled: securityMeta.twoFactorEnabled,
+          loginAlerts: securityMeta.loginAlerts,
+        },
+        connectedExperiences: connectedApps,
+        permissions,
+        notificationCategories,
+        dataControls,
+      };
+      const blob = new Blob([JSON.stringify(exportPayload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `indiepulse-my-data-${Date.now()}.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      setMessage('Your account & permission data JSON has been downloaded.');
+      setTimeout(() => setMessage(''), 3500);
+    } catch {
+      setErrorMsg('Unable to generate data export file right now.');
+    }
+  };
+
+  const handleClearActivityCache = async () => {
+    setErrorMsg('');
+    setMessage('');
+    stopCameraStream();
+    try {
+      localStorage.removeItem('indiePulse_security_alerts_v1');
+      const resetControls = {
+        ...dataControls,
+        approxRegionLabel: 'Cleared • Default Region',
+        lastSyncedAt: new Date().toLocaleString(),
+      };
+      setDataControls(resetControls);
+      await persistPermissionsAndBackend(permissions, notificationCategories, resetControls);
+      try {
+        await fetch('/api/account/data', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: profileData.email, action: 'clear_activity_cache' }),
+        });
+      } catch {
+        // Safe fallback when backend route is offline
+      }
+      setMessage('Activity & cache cleared and persisted.');
+      setTimeout(() => setMessage(''), 3500);
+    } catch {
+      setErrorMsg('Failed to clear activity cache.');
+    }
+  };
+
   const getPasswordStrength = (pwd: string) => {
     if (!pwd) return { label: 'Enter New Password', color: 'text-slate-400', width: '0%' };
     let score = 0;
@@ -264,10 +663,16 @@ export default function AccountsCenter() {
     setErrorMsg('');
     if (sectionName === 'Profile details') {
       persistProfileAndBackend(profileData);
+      setMessage(`${sectionName} saved successfully!`);
     } else if (sectionName === 'Connected experiences') {
       persistConnectedExperiencesAndBackend(connectedApps);
+      setMessage(`${sectionName} saved successfully!`);
+    } else if (sectionName === 'Permissions') {
+      persistPermissionsAndBackend(permissions, notificationCategories, dataControls);
+      setMessage('Permissions saved');
+    } else {
+      setMessage(`${sectionName} saved successfully!`);
     }
-    setMessage(`${sectionName} saved successfully!`);
     setTimeout(() => setMessage(''), 3000);
   };
 
@@ -276,6 +681,12 @@ export default function AccountsCenter() {
     connectedApps.google ? 'Google On' : 'Google Off',
     connectedApps.discord ? 'Discord On' : 'Discord Off',
     connectedApps.github ? 'GitHub On' : 'GitHub Off',
+  ].join(' • ');
+
+  const permissionsSummaryLine = [
+    `Camera: ${permissions.camera ? 'On' : 'Off'}`,
+    `Location: ${permissions.location ? 'On' : 'Off'}`,
+    `Push: ${permissions.notifications ? 'On' : 'Off'}`,
   ].join(' • ');
 
   return (
@@ -410,7 +821,9 @@ export default function AccountsCenter() {
                     <p className="font-semibold text-sm text-white group-hover:text-pink-400 transition-colors text-left">
                       Your information and permissions
                     </p>
-                    <p className="text-xs text-slate-400 mt-0.5 text-left">App access, camera, and location</p>
+                    <p className="text-xs text-slate-400 mt-0.5 text-left">
+                      {permissionsSummaryLine} • Data & Alerts
+                    </p>
                   </div>
                 </div>
                 <span className="text-slate-400 group-hover:text-white transition-colors text-sm shrink-0 pl-2">›</span>
@@ -462,10 +875,11 @@ export default function AccountsCenter() {
               type="button"
               onClick={() => {
                 setErrorMsg('');
+                stopCameraStream();
                 setActiveSection(null);
               }}
               className="text-pink-400 text-xs font-semibold mb-4 hover:underline flex items-center gap-1 cursor-pointer text-left"
-          >
+            >
               ← Back to Accounts Center
             </button>
 
@@ -723,40 +1137,210 @@ export default function AccountsCenter() {
 
             {activeSection === 'permissions' && (
               <div style={{ textAlign: 'left' }} className="text-left">
-                <h2 style={{ textAlign: 'left' }} className="text-lg font-bold mb-2 text-white text-left">
+                <h2 style={{ textAlign: 'left' }} className="text-lg font-bold mb-1 text-white text-left">
                   Information and Permissions
                 </h2>
                 <p style={{ textAlign: 'left' }} className="text-slate-400 text-xs mb-4 text-left">
-                  Control what platform features can access.
+                  Control what platform features can access. Saved settings persist across refreshes (Last saved: {dataControls.lastSyncedAt}).
                 </p>
+
                 <div className="space-y-3 text-left">
-                  <div className="flex items-center justify-between p-3 bg-[#070514] border border-purple-500/30 rounded-xl text-sm">
-                    <span className="text-left">Camera Access</span>
-                    <input
-                      type="checkbox"
-                      checked={permissions.camera}
-                      onChange={(e) => setPermissions({ ...permissions, camera: e.target.checked })}
-                      className="w-4 h-4 accent-pink-600 cursor-pointer"
-                    />
+                  {/* 1. Camera Access */}
+                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-sm space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="text-left pr-2">
+                        <span className="text-left font-semibold block text-white">Camera Access</span>
+                        <span className="text-[11px] text-slate-400 block text-left">
+                          Used for live streams, profile avatars, and QR logins. Never runs in background when idle.
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={permissions.camera}
+                        onChange={(e) => handleToggleCameraPermission(e.target.checked)}
+                        className="w-4 h-4 accent-pink-600 cursor-pointer shrink-0"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between pt-1 border-t border-purple-900/40 text-[11px]">
+                      <span className="text-pink-300 font-medium">
+                        Status: {permissions.camera ? 'Active' : 'Paused'} • Browser: {browserStatuses.camera}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleTestOnDemandCamera}
+                        className="px-2.5 py-1 rounded-lg bg-purple-950/70 hover:bg-purple-900/70 border border-purple-500/40 text-pink-300 font-semibold cursor-pointer"
+                      >
+                        {cameraPreviewActive ? 'Stop Camera' : 'Test On-Demand'}
+                      </button>
+                    </div>
+                    {cameraPreviewActive && (
+                      <div className="pt-2">
+                        <video
+                          ref={cameraVideoRef}
+                          autoPlay
+                          playsInline
+                          muted
+                          className="w-full max-h-40 rounded-lg border border-pink-500/40 bg-black object-cover"
+                        />
+                      </div>
+                    )}
                   </div>
-                  <div className="flex items-center justify-between p-3 bg-[#070514] border border-purple-500/30 rounded-xl text-sm">
-                    <span className="text-left">Location Services (Geo-location)</span>
-                    <input
-                      type="checkbox"
-                      checked={permissions.location}
-                      onChange={(e) => setPermissions({ ...permissions, location: e.target.checked })}
-                      className="w-4 h-4 accent-pink-600 cursor-pointer"
-                    />
+
+                  {/* 2. Location Services (Geo-location) */}
+                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-sm space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div className="text-left pr-2">
+                        <span className="text-left font-semibold block text-white">Location Services (Geo-location)</span>
+                        <span className="text-[11px] text-slate-400 block text-left">
+                          Approximate city/region for low-ping servers, regional leaderboards & tournaments. Turning off never blocks games or login.
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={permissions.location}
+                        onChange={(e) => handleToggleLocationPermission(e.target.checked)}
+                        className="w-4 h-4 accent-pink-600 cursor-pointer shrink-0"
+                      />
+                    </div>
+                    <div className="flex items-center justify-between pt-1 border-t border-purple-900/40 text-[11px] gap-2">
+                      <span className="text-emerald-300 font-medium truncate">
+                        {dataControls.approxRegionLabel} • Browser: {browserStatuses.location}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleDetectApproximateLocation}
+                        className="px-2.5 py-1 rounded-lg bg-purple-950/70 hover:bg-purple-900/70 border border-purple-500/40 text-pink-300 font-semibold cursor-pointer shrink-0"
+                      >
+                        Detect Approx.
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex items-center justify-between p-3 bg-[#070514] border border-purple-500/30 rounded-xl text-sm">
-                    <span className="text-left">Push Notifications</span>
-                    <input
-                      type="checkbox"
-                      checked={permissions.notifications}
-                      onChange={(e) => setPermissions({ ...permissions, notifications: e.target.checked })}
-                      className="w-4 h-4 accent-pink-600 cursor-pointer"
-                    />
+
+                  {/* 3. Push Notifications + Categories */}
+                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-sm space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="text-left pr-2">
+                        <span className="text-left font-semibold block text-white">Push Notifications</span>
+                        <span className="text-[11px] text-slate-400 block text-left">
+                          Real-time invites, chat alerts, game drops & updates • Browser: {browserStatuses.notifications}
+                        </span>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={permissions.notifications}
+                        onChange={(e) => handleToggleNotificationsPermission(e.target.checked)}
+                        className="w-4 h-4 accent-pink-600 cursor-pointer shrink-0"
+                      />
+                    </div>
+
+                    <div className="pl-2 border-l-2 border-pink-500/40 space-y-2 text-xs">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-pink-400">
+                        NOTIFICATION CATEGORIES
+                      </p>
+
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-200">Friend & Chat Alerts</span>
+                        <input
+                          type="checkbox"
+                          disabled={!permissions.notifications}
+                          checked={permissions.notifications && notificationCategories.friendChatAlerts}
+                          onChange={(e) => {
+                            const updatedCats = { ...notificationCategories, friendChatAlerts: e.target.checked };
+                            setNotificationCategories(updatedCats);
+                            persistPermissionsAndBackend(permissions, updatedCats, dataControls);
+                          }}
+                          className="w-4 h-4 accent-pink-600 cursor-pointer disabled:opacity-40"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-200">Game Releases & Updates</span>
+                        <input
+                          type="checkbox"
+                          disabled={!permissions.notifications}
+                          checked={permissions.notifications && notificationCategories.gameReleasesUpdates}
+                          onChange={(e) => {
+                            const updatedCats = { ...notificationCategories, gameReleasesUpdates: e.target.checked };
+                            setNotificationCategories(updatedCats);
+                            persistPermissionsAndBackend(permissions, updatedCats, dataControls);
+                          }}
+                          className="w-4 h-4 accent-pink-600 cursor-pointer disabled:opacity-40"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-200">Tournaments & Events</span>
+                        <input
+                          type="checkbox"
+                          disabled={!permissions.notifications}
+                          checked={permissions.notifications && notificationCategories.tournamentsEvents}
+                          onChange={(e) => {
+                            const updatedCats = { ...notificationCategories, tournamentsEvents: e.target.checked };
+                            setNotificationCategories(updatedCats);
+                            persistPermissionsAndBackend(permissions, updatedCats, dataControls);
+                          }}
+                          className="w-4 h-4 accent-pink-600 cursor-pointer disabled:opacity-40"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-200">Promotions / Offers</span>
+                        <input
+                          type="checkbox"
+                          disabled={!permissions.notifications}
+                          checked={permissions.notifications && notificationCategories.promotionsOffers}
+                          onChange={(e) => {
+                            const updatedCats = { ...notificationCategories, promotionsOffers: e.target.checked };
+                            setNotificationCategories(updatedCats);
+                            persistPermissionsAndBackend(permissions, updatedCats, dataControls);
+                          }}
+                          className="w-4 h-4 accent-pink-600 cursor-pointer disabled:opacity-40"
+                        />
+                      </div>
+                    </div>
                   </div>
+
+                  {/* 4. Data & Privacy Controls */}
+                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-sm space-y-2.5">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-pink-400">
+                      DATA & PRIVACY CONTROLS
+                    </p>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      How your gameplay & activity data is used: Helps save game progress, leaderboards, and performance diagnostics.
+                    </p>
+
+                    <div className="flex items-center justify-between pt-1">
+                      <span className="text-xs font-medium text-slate-200">Gameplay & Activity Telemetry</span>
+                      <input
+                        type="checkbox"
+                        checked={dataControls.gameplayAnalyticsEnabled}
+                        onChange={(e) => {
+                          const updatedCtrl = { ...dataControls, gameplayAnalyticsEnabled: e.target.checked };
+                          setDataControls(updatedCtrl);
+                          persistPermissionsAndBackend(permissions, notificationCategories, updatedCtrl);
+                        }}
+                        className="w-4 h-4 accent-pink-600 cursor-pointer"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 pt-2">
+                      <button
+                        type="button"
+                        onClick={handleDownloadMyData}
+                        className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white cursor-pointer"
+                      >
+                        Download My Data
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearActivityCache}
+                        className="px-3 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/60 border border-rose-500/40 text-xs font-semibold text-rose-200 cursor-pointer"
+                      >
+                        Clear Activity / Cache
+                      </button>
+                    </div>
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => handleSave('Permissions')}
