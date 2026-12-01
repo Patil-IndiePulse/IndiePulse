@@ -681,7 +681,7 @@ export default function AccountsCenter() {
                 setActiveSection(null);
               }}
               className="text-pink-400 text-xs font-semibold mb-4 hover:underline flex items-center gap-1 cursor-pointer text-left"
-         >
+            >
               ← Back to Accounts Center
             </button>
 
@@ -986,31 +986,121 @@ export default function AccountsCenter() {
 
             {activeSection === 'ads' && (
               <div style={{ textAlign: 'left' }} className="text-left">
-                <h2 style={{ textAlign: 'left' }} className="text-lg font-bold mb-2 text-white text-left">
+                <h2 style={{ textAlign: 'left' }} className="text-lg font-bold mb-1 text-white text-left">
                   Ad Preferences
                 </h2>
                 <p style={{ textAlign: 'left' }} className="text-slate-400 text-xs mb-4 text-left">
-                  Manage how ads are tailored to your interests.
+                  Manage how ads are tailored to your interests and gaming activity.
                 </p>
+
                 <div className="space-y-3 text-left">
-                  <div className="flex items-center justify-between p-3 bg-[#070514] border border-purple-500/30 rounded-xl text-sm">
-                    <span className="text-left">Personalized Ads</span>
-                    <input
-                      type="checkbox"
-                      checked={adPrefs.personalizedAds}
-                      onChange={(e) => setAdPrefs({ ...adPrefs, personalizedAds: e.target.checked })}
-                      className="w-4 h-4 accent-pink-600 cursor-pointer"
-                    />
+                  {/* Personalized Ads */}
+                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl space-y-1.5">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="font-semibold text-white text-left">
+                        Personalized Ads ({adPrefs.personalizedAds ? 'Active' : 'Off'})
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={adPrefs.personalizedAds}
+                        onChange={(e) => {
+                          const updated = { ...adPrefs, personalizedAds: e.target.checked };
+                          setAdPrefs(updated);
+                          persistAdPreferencesAndBackend(updated, adTopics, activityBasedAds);
+                        }}
+                        className="w-4 h-4 accent-pink-600 cursor-pointer"
+                      />
+                    </div>
+                    <p className="text-[11px] text-slate-400 text-left">
+                      Show ads tailored to your games & activity, or show general ads.
+                    </p>
                   </div>
-                  <div className="flex items-center justify-between p-3 bg-[#070514] border border-purple-500/30 rounded-xl text-sm">
-                    <span className="text-left">Sensitive Content Filter</span>
-                    <input
-                      type="checkbox"
-                      checked={adPrefs.sensitiveContent}
-                      onChange={(e) => setAdPrefs({ ...adPrefs, sensitiveContent: e.target.checked })}
-                      className="w-4 h-4 accent-pink-600 cursor-pointer"
-                    />
+
+                  {/* Sensitive Content Filter */}
+                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl space-y-1.5">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="font-semibold text-white text-left">
+                        Sensitive Content Filter ({adPrefs.sensitiveContent ? 'Filtered' : 'Standard'})
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={adPrefs.sensitiveContent}
+                        onChange={(e) => {
+                          const updated = { ...adPrefs, sensitiveContent: e.target.checked };
+                          setAdPrefs(updated);
+                          persistAdPreferencesAndBackend(updated, adTopics, activityBasedAds);
+                        }}
+                        className="w-4 h-4 accent-pink-600 cursor-pointer"
+                      />
+                    </div>
+                    <p className="text-[11px] text-slate-400 text-left">
+                      Filter intense, mature, or sensitive ad themes.
+                    </p>
                   </div>
+
+                  {/* Ads Based on Platform Activity */}
+                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl space-y-1.5">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="font-semibold text-white text-left">
+                        Ads Based on Platform Activity ({activityBasedAds ? 'Active' : 'Off'})
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={activityBasedAds}
+                        onChange={(e) => {
+                          const nextVal = e.target.checked;
+                          setActivityBasedAds(nextVal);
+                          persistAdPreferencesAndBackend(adPrefs, adTopics, nextVal);
+                        }}
+                        className="w-4 h-4 accent-pink-600 cursor-pointer"
+                      />
+                    </div>
+                    <p className="text-[11px] text-slate-400 text-left">
+                      Tailor ads using games you play and content you view on IndiePulse.
+                    </p>
+                  </div>
+
+                  {/* Ad Topics / Interests */}
+                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-pink-400">
+                        AD TOPICS & INTERESTS
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const defaultTopics = ['Indie & Action Games', 'Tech, Coding & Hardware'];
+                          setAdTopics(defaultTopics);
+                          persistAdPreferencesAndBackend(adPrefs, defaultTopics, activityBasedAds);
+                        }}
+                        className="text-[11px] text-slate-400 hover:text-pink-300 cursor-pointer"
+                      >
+                        Reset Topics
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {AVAILABLE_AD_TOPICS.map((topic) => {
+                        const selected = adTopics.includes(topic);
+                        return (
+                          <button
+                            key={topic}
+                            type="button"
+                            onClick={() => toggleAdTopic(topic)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                              selected
+                                ? 'bg-pink-600/25 border-pink-500 text-pink-200'
+                                : 'bg-[#120e26] border-purple-500/25 text-slate-400 hover:text-white'
+                            }`}
+                          >
+                            {selected ? '✓ ' : '+ '}
+                            {topic}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => handleSave('Ad preferences')}
