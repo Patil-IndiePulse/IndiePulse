@@ -8,6 +8,7 @@ const ACCOUNT_STORAGE_KEYS = {
   SECURITY_META: 'indiePulse_security_meta_v1',
   CONNECTED_EXPERIENCES: 'indiePulse_connected_experiences_v1',
   PERMISSIONS_DATA: 'indiePulse_permissions_v1',
+  AD_PREFERENCES: 'indiePulse_ad_preferences_v1',
   CAMERA_ENABLED: 'indiePulse_camera_enabled',
   LOCATION_ENABLED: 'indiePulse_location_enabled',
   NOTIFICATIONS_ENABLED: 'indiePulse_notifications_enabled',
@@ -16,6 +17,13 @@ const ACCOUNT_STORAGE_KEYS = {
   USER_NAME: 'indiePulse_user_name',
   BIO: 'indiePulse_bio',
 };
+
+const AVAILABLE_AD_TOPICS = [
+  'Indie & Action Games',
+  'Tech, Coding & Hardware',
+  'E-Sports & Tournaments',
+  'Creators & Dev-Logs',
+];
 
 export default function AccountsCenter() {
   const [activeSection, setActiveSection] = useState<string | null>(null);
@@ -35,6 +43,11 @@ export default function AccountsCenter() {
   const [connectedApps, setConnectedApps] = useState({ google: true, discord: false, github: true });
   const [permissions, setPermissions] = useState({ camera: true, location: false, notifications: true });
   const [adPrefs, setAdPrefs] = useState({ personalizedAds: true, sensitiveContent: false });
+  const [activityBasedAds, setActivityBasedAds] = useState<boolean>(true);
+  const [adTopics, setAdTopics] = useState<string[]>([
+    'Indie & Action Games',
+    'Tech, Coding & Hardware',
+  ]);
   const [accountsList, setAccountsList] = useState([{ id: 1, name: 'IndiePulse Main Account', type: 'Primary' }]);
 
   const [message, setMessage] = useState('');
@@ -47,6 +60,8 @@ export default function AccountsCenter() {
         setActiveSection('connected');
       } else if (params.get('section') === 'permissions') {
         setActiveSection('permissions');
+      } else if (params.get('section') === 'ads') {
+        setActiveSection('ads');
       }
     } catch {
       // Ignore URL query parse issues safely
@@ -136,6 +151,23 @@ export default function AccountsCenter() {
           location: locFlag !== null ? locFlag === 'true' : prev.location,
           notifications: notifFlag !== null ? notifFlag === 'true' : prev.notifications,
         }));
+      }
+
+      const savedAdPrefs = localStorage.getItem(ACCOUNT_STORAGE_KEYS.AD_PREFERENCES);
+      if (savedAdPrefs) {
+        const parsedAds = JSON.parse(savedAdPrefs);
+        setAdPrefs({
+          personalizedAds:
+            typeof parsedAds?.personalizedAds === 'boolean' ? parsedAds.personalizedAds : true,
+          sensitiveContent:
+            typeof parsedAds?.sensitiveContent === 'boolean' ? parsedAds.sensitiveContent : false,
+        });
+        if (typeof parsedAds?.activityBasedAds === 'boolean') {
+          setActivityBasedAds(parsedAds.activityBasedAds);
+        }
+        if (Array.isArray(parsedAds?.topics)) {
+          setAdTopics(parsedAds.topics.filter((t: unknown) => typeof t === 'string'));
+        }
       }
     } catch (err) {
       console.error('Safe account sync notice:', err);
@@ -331,6 +363,48 @@ export default function AccountsCenter() {
     }
   };
 
+  const persistAdPreferencesAndBackend = async (
+    nextAdPrefs: { personalizedAds: boolean; sensitiveContent: boolean },
+    nextTopics: string[],
+    nextActivityAds: boolean
+  ) => {
+    const payload = {
+      personalizedAds: nextAdPrefs.personalizedAds,
+      sensitiveContent: nextAdPrefs.sensitiveContent,
+      activityBasedAds: nextActivityAds,
+      topics: nextTopics,
+      updatedAt: new Date().toISOString(),
+    };
+
+    try {
+      localStorage.setItem(ACCOUNT_STORAGE_KEYS.AD_PREFERENCES, JSON.stringify(payload));
+      window.dispatchEvent(new Event('storage'));
+    } catch (err) {
+      console.error('Failed to persist ad preferences:', err);
+    }
+
+    try {
+      await fetch('/api/account/ad-preferences', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: profileData.email,
+          ...payload,
+        }),
+      });
+    } catch {
+      // Safe fallback: localStorage keeps preferences when backend route is offline
+    }
+  };
+
+  const toggleAdTopic = (topic: string) => {
+    const updatedTopics = adTopics.includes(topic)
+      ? adTopics.filter((item) => item !== topic)
+      : [...adTopics, topic];
+    setAdTopics(updatedTopics);
+    persistAdPreferencesAndBackend(adPrefs, updatedTopics, activityBasedAds);
+  };
+
   const handlePermissionToggle = async (
     key: 'camera' | 'location' | 'notifications',
     checked: boolean
@@ -406,6 +480,8 @@ export default function AccountsCenter() {
       persistConnectedExperiencesAndBackend(connectedApps);
     } else if (sectionName === 'Permissions') {
       persistPermissionsAndBackend(permissions);
+    } else if (sectionName === 'Ad preferences') {
+      persistAdPreferencesAndBackend(adPrefs, adTopics, activityBasedAds);
     }
     setMessage(`${sectionName} saved successfully!`);
     setTimeout(() => setMessage(''), 3000);
