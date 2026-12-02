@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 
 const ACCOUNT_STORAGE_KEYS = {
@@ -51,6 +51,9 @@ export default function AccountsCenter() {
   ]);
   const [allTopics, setAllTopics] = useState<string[]>(AVAILABLE_AD_TOPICS);
   const [customTopicInput, setCustomTopicInput] = useState('');
+  const [longPressedTopic, setLongPressedTopic] = useState<string | null>(null);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressTriggeredRef = useRef<boolean>(false);
   const [adSyncStatus, setAdSyncStatus] = useState<'idle' | 'saving' | 'synced'>('synced');
   const [accountsList, setAccountsList] = useState([{ id: 1, name: 'IndiePulse Main Account', type: 'Primary' }]);
 
@@ -368,7 +371,8 @@ export default function AccountsCenter() {
   const persistAdPreferencesAndBackend = async (
     nextAdPrefs: { personalizedAds: boolean; sensitiveContent: boolean },
     nextTopics: string[],
-    nextActivityAds: boolean = activityBasedAds
+    nextActivityAds: boolean = activityBasedAds,
+    nextAllTopics?: string[]
   ) => {
     setAdSyncStatus('saving');
     const activeTopics = nextAdPrefs.personalizedAds ? nextTopics : [];
@@ -377,6 +381,7 @@ export default function AccountsCenter() {
       sensitiveContent: nextAdPrefs.sensitiveContent,
       activityBasedAds: nextActivityAds,
       topics: nextTopics,
+      availableTopics: nextAllTopics ?? allTopics,
       effectiveAdTopics: activeTopics,
       adMode: nextAdPrefs.personalizedAds ? 'personalized' : 'general',
       contentSafety: nextAdPrefs.sensitiveContent ? 'strict-filtered' : 'standard',
@@ -412,11 +417,44 @@ export default function AccountsCenter() {
   };
 
   const toggleAdTopic = (topic: string) => {
+    if (longPressTriggeredRef.current) {
+      longPressTriggeredRef.current = false;
+      return;
+    }
     const updatedTopics = adTopics.includes(topic)
       ? adTopics.filter((item) => item !== topic)
       : [...adTopics, topic];
     setAdTopics(updatedTopics);
-    persistAdPreferencesAndBackend(adPrefs, updatedTopics, activityBasedAds);
+    persistAdPreferencesAndBackend(adPrefs, updatedTopics, activityBasedAds, allTopics);
+  };
+
+  const handleDeleteTopic = (topicToDelete: string) => {
+    const updatedAll = allTopics.filter((t) => t !== topicToDelete);
+    const updatedSelected = adTopics.filter((t) => t !== topicToDelete);
+    setAllTopics(updatedAll);
+    setAdTopics(updatedSelected);
+    if (longPressedTopic === topicToDelete) {
+      setLongPressedTopic(null);
+    }
+    persistAdPreferencesAndBackend(adPrefs, updatedSelected, activityBasedAds, updatedAll);
+  };
+
+  const startTopicLongPress = (topic: string) => {
+    longPressTriggeredRef.current = false;
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+    }
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      setLongPressedTopic(topic);
+    }, 450);
+  };
+
+  const cancelTopicLongPress = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
   };
 
   const handleAddCustomTopic = () => {
@@ -424,13 +462,14 @@ export default function AccountsCenter() {
     if (!clean) return;
     const exists = allTopics.find((t) => t.toLowerCase() === clean.toLowerCase());
     const targetTopic = exists || clean;
+    const nextAllTopics = exists ? allTopics : [...allTopics, targetTopic];
     if (!exists) {
-      setAllTopics((prev) => [...prev, targetTopic]);
+      setAllTopics(nextAllTopics);
     }
     const updatedTopics = adTopics.includes(targetTopic) ? adTopics : [...adTopics, targetTopic];
     setAdTopics(updatedTopics);
     setCustomTopicInput('');
-    persistAdPreferencesAndBackend(adPrefs, updatedTopics, activityBasedAds);
+    persistAdPreferencesAndBackend(adPrefs, updatedTopics, activityBasedAds, nextAllTopics);
   };
 
   const handlePermissionToggle = async (
@@ -509,7 +548,7 @@ export default function AccountsCenter() {
     } else if (sectionName === 'Permissions') {
       persistPermissionsAndBackend(permissions);
     } else if (sectionName === 'Ad preferences') {
-      persistAdPreferencesAndBackend(adPrefs, adTopics, activityBasedAds);
+      persistAdPreferencesAndBackend(adPrefs, adTopics, activityBasedAds, allTopics);
     }
     setMessage(`${sectionName} synced with your IndiePulse Account!`);
     setTimeout(() => setMessage(''), 3000);
@@ -527,6 +566,63 @@ export default function AccountsCenter() {
       style={{ textAlign: 'left' }}
       className="min-h-screen bg-[#070514] text-white flex flex-col px-4 py-8 max-w-2xl mx-auto w-full relative select-none text-left"
     >
+      <style jsx global>{`
+        .ip-ad-row-lock {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          width: 100%;
+          box-sizing: border-box;
+        }
+        .ip-ad-clear-btn {
+          margin-left: auto;
+          flex-shrink: 0;
+          white-space: nowrap;
+          font-size: 12px;
+          font-weight: 600;
+          color: #cbd5e1;
+          cursor: pointer;
+        }
+        .ip-ad-topic-bar {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          width: 100%;
+          box-sizing: border-box;
+        }
+        .ip-ad-topic-input {
+          flex: 1 1 0%;
+          min-width: 0;
+          width: 100%;
+          background-color: #120e26;
+          border: 1px solid rgba(168, 85, 247, 0.35);
+          border-radius: 12px;
+          padding: 9px 12px;
+          font-size: 12px;
+          color: #ffffff;
+          text-align: left;
+          box-sizing: border-box;
+        }
+        .ip-ad-pink-tap-btn {
+          margin-left: auto;
+          flex: 0 0 auto;
+          width: auto;
+          max-width: fit-content;
+          flex-shrink: 0;
+          white-space: nowrap;
+          padding: 8px 11px;
+          border-radius: 10px;
+          background-color: #ec4899;
+          border: 1px solid #f472b6;
+          color: #ffffff;
+          font-size: 11px;
+          font-weight: 700;
+          line-height: 1.1;
+          cursor: pointer;
+          box-sizing: border-box;
+        }
+      `}</style>
+
       {/* Background glow matching Notifications & Account Privacy pages */}
       <div className="absolute top-0 left-1/4 w-80 h-80 bg-pink-600/10 rounded-full blur-[100px] pointer-events-none"></div>
 
@@ -1039,7 +1135,7 @@ export default function AccountsCenter() {
                         onChange={(e) => {
                           const updated = { ...adPrefs, personalizedAds: e.target.checked };
                           setAdPrefs(updated);
-                          persistAdPreferencesAndBackend(updated, adTopics, activityBasedAds);
+                          persistAdPreferencesAndBackend(updated, adTopics, activityBasedAds, allTopics);
                         }}
                         className="w-4 h-4 accent-pink-600 cursor-pointer shrink-0"
                       />
@@ -1063,7 +1159,7 @@ export default function AccountsCenter() {
                         onChange={(e) => {
                           const updated = { ...adPrefs, sensitiveContent: e.target.checked };
                           setAdPrefs(updated);
-                          persistAdPreferencesAndBackend(updated, adTopics, activityBasedAds);
+                          persistAdPreferencesAndBackend(updated, adTopics, activityBasedAds, allTopics);
                         }}
                         className="w-4 h-4 accent-pink-600 cursor-pointer shrink-0"
                       />
@@ -1075,7 +1171,7 @@ export default function AccountsCenter() {
 
                   {/* 3. Ad Topics */}
                   <div style={{ textAlign: 'left' }} className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-left space-y-3">
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                    <div className="ip-ad-row-lock">
                       <span
                         style={{
                           fontSize: '11px',
@@ -1093,23 +1189,15 @@ export default function AccountsCenter() {
                         type="button"
                         onClick={() => {
                           setAdTopics([]);
-                          persistAdPreferencesAndBackend(adPrefs, [], activityBasedAds);
+                          persistAdPreferencesAndBackend(adPrefs, [], activityBasedAds, allTopics);
                         }}
-                        style={{
-                          fontSize: '12px',
-                          fontWeight: 600,
-                          color: '#cbd5e1',
-                          cursor: 'pointer',
-                          whiteSpace: 'nowrap',
-                          marginLeft: 'auto',
-                        }}
+                        className="ip-ad-clear-btn"
                       >
                         Clear
                       </button>
                     </div>
 
-                    {/* Add Topic Input & Button in a single horizontal row without overflow */}
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', boxSizing: 'border-box' }}>
+                    <div className="ip-ad-topic-bar">
                       <input
                         type="text"
                         value={customTopicInput}
@@ -1121,59 +1209,60 @@ export default function AccountsCenter() {
                           }
                         }}
                         placeholder="Add new topic..."
-                        style={{
-                          flex: '1 1 auto',
-                          minWidth: 0,
-                          width: '100%',
-                          backgroundColor: '#120e26',
-                          border: '1px solid rgba(168, 85, 247, 0.3)',
-                          borderRadius: '12px',
-                          padding: '8px 12px',
-                          fontSize: '12px',
-                          color: '#ffffff',
-                          textAlign: 'left',
-                          boxSizing: 'border-box',
-                        }}
+                        className="ip-ad-topic-input"
                       />
                       <button
                         type="button"
                         onClick={handleAddCustomTopic}
-                        style={{
-                          flexShrink: 0,
-                          whiteSpace: 'nowrap',
-                          padding: '8px 12px',
-                          borderRadius: '12px',
-                          backgroundColor: 'rgba(219, 39, 119, 0.3)',
-                          border: '1px solid rgba(236, 72, 153, 0.5)',
-                          color: '#fbcfe8',
-                          fontSize: '12px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          boxSizing: 'border-box',
-                        }}
+                        className="ip-ad-pink-tap-btn"
                       >
                         + Add Topic
                       </button>
                     </div>
 
+                    <p style={{ textAlign: 'left' }} className="text-[10px] text-slate-400 text-left">
+                      Tip: Press & hold any topic to delete it.
+                    </p>
+
                     <div className="flex flex-wrap justify-start gap-2">
                       {allTopics.map((topic) => {
                         const selected = adTopics.includes(topic);
+                        const isDeleting = longPressedTopic === topic;
                         return (
-                          <button
-                            key={topic}
-                            type="button"
-                            onClick={() => toggleAdTopic(topic)}
-                            style={{ textAlign: 'left' }}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer text-left ${
-                              selected
-                                ? 'bg-pink-600/25 border-pink-500 text-pink-200'
-                                : 'bg-[#120e26] border-purple-500/25 text-slate-400 hover:text-white'
-                            }`}
-                          >
-                            {selected ? '✓ ' : '+ '}
-                            {topic}
-                          </button>
+                          <div key={topic} className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => toggleAdTopic(topic)}
+                              onMouseDown={() => startTopicLongPress(topic)}
+                              onMouseUp={cancelTopicLongPress}
+                              onMouseLeave={cancelTopicLongPress}
+                              onTouchStart={() => startTopicLongPress(topic)}
+                              onTouchEnd={cancelTopicLongPress}
+                              onTouchCancel={cancelTopicLongPress}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                setLongPressedTopic(topic);
+                              }}
+                              style={{ textAlign: 'left' }}
+                              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer text-left ${
+                                selected
+                                  ? 'bg-pink-600/25 border-pink-500 text-pink-200'
+                                  : 'bg-[#120e26] border-purple-500/25 text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              {selected ? '✓ ' : '+ '}
+                              {topic}
+                            </button>
+                            {isDeleting && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteTopic(topic)}
+                                className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-bold cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                            )}
+                          </div>
                         );
                       })}
                     </div>
