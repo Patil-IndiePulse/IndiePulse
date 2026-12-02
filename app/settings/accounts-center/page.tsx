@@ -18,11 +18,12 @@ const ACCOUNT_STORAGE_KEYS = {
   BIO: 'indiePulse_bio',
 };
 
+const AD_PREFERENCES_STORAGE_KEY = 'indiePulse_ad_preferences_v1';
+
 const AVAILABLE_AD_TOPICS = [
   'Indie & Action Games',
-  'Tech, Coding & Hardware',
+  'Tech & Coding',
   'E-Sports & Tournaments',
-  'Creators & Dev-Logs',
 ];
 
 export default function AccountsCenter() {
@@ -46,7 +47,7 @@ export default function AccountsCenter() {
   const [activityBasedAds, setActivityBasedAds] = useState<boolean>(true);
   const [adTopics, setAdTopics] = useState<string[]>([
     'Indie & Action Games',
-    'Tech, Coding & Hardware',
+    'Tech & Coding',
   ]);
   const [accountsList, setAccountsList] = useState([{ id: 1, name: 'IndiePulse Main Account', type: 'Primary' }]);
 
@@ -153,7 +154,9 @@ export default function AccountsCenter() {
         }));
       }
 
-      const savedAdPrefs = localStorage.getItem(ACCOUNT_STORAGE_KEYS.AD_PREFERENCES);
+      const savedAdPrefs =
+        localStorage.getItem(AD_PREFERENCES_STORAGE_KEY) ||
+        localStorage.getItem(ACCOUNT_STORAGE_KEYS.AD_PREFERENCES);
       if (savedAdPrefs) {
         const parsedAds = JSON.parse(savedAdPrefs);
         setAdPrefs({
@@ -366,19 +369,28 @@ export default function AccountsCenter() {
   const persistAdPreferencesAndBackend = async (
     nextAdPrefs: { personalizedAds: boolean; sensitiveContent: boolean },
     nextTopics: string[],
-    nextActivityAds: boolean
+    nextActivityAds: boolean = activityBasedAds
   ) => {
+    const activeTopics = nextAdPrefs.personalizedAds ? nextTopics : [];
     const payload = {
       personalizedAds: nextAdPrefs.personalizedAds,
       sensitiveContent: nextAdPrefs.sensitiveContent,
       activityBasedAds: nextActivityAds,
       topics: nextTopics,
+      effectiveAdTopics: activeTopics,
+      adMode: nextAdPrefs.personalizedAds ? 'personalized' : 'general',
+      contentSafety: nextAdPrefs.sensitiveContent ? 'strict-filtered' : 'standard',
       updatedAt: new Date().toISOString(),
     };
 
     try {
+      localStorage.setItem(AD_PREFERENCES_STORAGE_KEY, JSON.stringify(payload));
       localStorage.setItem(ACCOUNT_STORAGE_KEYS.AD_PREFERENCES, JSON.stringify(payload));
-      window.dispatchEvent(new Event('storage'));
+      if (typeof window !== 'undefined') {
+        (window as any).__INDIEPULSE_AD_PREFS__ = payload;
+        window.dispatchEvent(new CustomEvent('indiepulse:ad-preferences-changed', { detail: payload }));
+        window.dispatchEvent(new Event('storage'));
+      }
     } catch (err) {
       console.error('Failed to persist ad preferences:', err);
     }
@@ -393,7 +405,7 @@ export default function AccountsCenter() {
         }),
       });
     } catch {
-      // Safe fallback: localStorage keeps preferences when backend route is offline
+      // Safe fallback: localStorage keeps latest state when backend endpoint is offline
     }
   };
 
@@ -985,19 +997,19 @@ export default function AccountsCenter() {
             )}
 
             {activeSection === 'ads' && (
-              <div style={{ textAlign: 'left' }} className="text-left">
+              <div style={{ textAlign: 'left' }} className="text-left w-full">
                 <h2 style={{ textAlign: 'left' }} className="text-lg font-bold mb-1 text-white text-left">
                   Ad Preferences
                 </h2>
                 <p style={{ textAlign: 'left' }} className="text-slate-400 text-xs mb-4 text-left">
-                  Manage how ads are tailored to your interests and gaming activity.
+                  Manage how ads are tailored to your interests and topics.
                 </p>
 
-                <div className="space-y-3 text-left">
-                  {/* Personalized Ads */}
-                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl space-y-1.5">
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="font-semibold text-white text-left">
+                <div style={{ textAlign: 'left' }} className="space-y-3 text-left w-full">
+                  {/* 1. Personalized Ads */}
+                  <div style={{ textAlign: 'left' }} className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-left">
+                    <div className="flex items-center justify-between gap-3">
+                      <span style={{ textAlign: 'left' }} className="font-semibold text-sm text-white text-left">
                         Personalized Ads ({adPrefs.personalizedAds ? 'Active' : 'Off'})
                       </span>
                       <input
@@ -1008,18 +1020,20 @@ export default function AccountsCenter() {
                           setAdPrefs(updated);
                           persistAdPreferencesAndBackend(updated, adTopics, activityBasedAds);
                         }}
-                        className="w-4 h-4 accent-pink-600 cursor-pointer"
+                        className="w-4 h-4 accent-pink-600 cursor-pointer shrink-0"
                       />
                     </div>
-                    <p className="text-[11px] text-slate-400 text-left">
-                      Show ads tailored to your games & activity, or show general ads.
+                    <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 mt-1 text-left">
+                      {adPrefs.personalizedAds
+                        ? 'Showing ads tailored to your selected topics.'
+                        : 'Showing general non-personalized ads.'}
                     </p>
                   </div>
 
-                  {/* Sensitive Content Filter */}
-                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl space-y-1.5">
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="font-semibold text-white text-left">
+                  {/* 2. Sensitive Content Filter */}
+                  <div style={{ textAlign: 'left' }} className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-left">
+                    <div className="flex items-center justify-between gap-3">
+                      <span style={{ textAlign: 'left' }} className="font-semibold text-sm text-white text-left">
                         Sensitive Content Filter ({adPrefs.sensitiveContent ? 'Filtered' : 'Standard'})
                       </span>
                       <input
@@ -1030,56 +1044,34 @@ export default function AccountsCenter() {
                           setAdPrefs(updated);
                           persistAdPreferencesAndBackend(updated, adTopics, activityBasedAds);
                         }}
-                        className="w-4 h-4 accent-pink-600 cursor-pointer"
+                        className="w-4 h-4 accent-pink-600 cursor-pointer shrink-0"
                       />
                     </div>
-                    <p className="text-[11px] text-slate-400 text-left">
+                    <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 mt-1 text-left">
                       Filter intense, mature, or sensitive ad themes.
                     </p>
                   </div>
 
-                  {/* Ads Based on Platform Activity */}
-                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl space-y-1.5">
-                    <div className="flex items-center justify-between text-sm">
-                      <span className="font-semibold text-white text-left">
-                        Ads Based on Platform Activity ({activityBasedAds ? 'Active' : 'Off'})
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={activityBasedAds}
-                        onChange={(e) => {
-                          const nextVal = e.target.checked;
-                          setActivityBasedAds(nextVal);
-                          persistAdPreferencesAndBackend(adPrefs, adTopics, nextVal);
-                        }}
-                        className="w-4 h-4 accent-pink-600 cursor-pointer"
-                      />
-                    </div>
-                    <p className="text-[11px] text-slate-400 text-left">
-                      Tailor ads using games you play and content you view on IndiePulse.
-                    </p>
-                  </div>
-
-                  {/* Ad Topics / Interests */}
-                  <div className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-pink-400">
-                        AD TOPICS & INTERESTS
+                  {/* 3. Ad Topics */}
+                  <div style={{ textAlign: 'left' }} className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-left space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span style={{ textAlign: 'left' }} className="text-[10px] font-bold uppercase tracking-wider text-pink-400 text-left">
+                        AD TOPICS
                       </span>
                       <button
                         type="button"
                         onClick={() => {
-                          const defaultTopics = ['Indie & Action Games', 'Tech, Coding & Hardware'];
-                          setAdTopics(defaultTopics);
-                          persistAdPreferencesAndBackend(adPrefs, defaultTopics, activityBasedAds);
+                          setAdTopics([]);
+                          persistAdPreferencesAndBackend(adPrefs, [], activityBasedAds);
                         }}
-                        className="text-[11px] text-slate-400 hover:text-pink-300 cursor-pointer"
+                        style={{ textAlign: 'left' }}
+                        className="text-[11px] text-slate-400 hover:text-pink-300 cursor-pointer text-left"
                       >
-                        Reset Topics
+                        Clear
                       </button>
                     </div>
 
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap justify-start gap-2">
                       {AVAILABLE_AD_TOPICS.map((topic) => {
                         const selected = adTopics.includes(topic);
                         return (
@@ -1087,7 +1079,8 @@ export default function AccountsCenter() {
                             key={topic}
                             type="button"
                             onClick={() => toggleAdTopic(topic)}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                            style={{ textAlign: 'left' }}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer text-left ${
                               selected
                                 ? 'bg-pink-600/25 border-pink-500 text-pink-200'
                                 : 'bg-[#120e26] border-purple-500/25 text-slate-400 hover:text-white'
@@ -1099,12 +1092,26 @@ export default function AccountsCenter() {
                         );
                       })}
                     </div>
+
+                    <div style={{ textAlign: 'left' }} className="pt-2 border-t border-purple-900/40 text-left">
+                      <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-300 text-left">
+                        Active Engine:{' '}
+                        <span className="text-emerald-400 font-semibold">
+                          {adPrefs.personalizedAds ? 'Personalized' : 'General'}
+                        </span>{' '}
+                        • Topics:{' '}
+                        <span className="text-pink-300 font-semibold">
+                          {adPrefs.personalizedAds && adTopics.length > 0 ? adTopics.join(', ') : 'None'}
+                        </span>
+                      </p>
+                    </div>
                   </div>
 
                   <button
                     type="button"
                     onClick={() => handleSave('Ad preferences')}
-                    className="w-full py-2.5 bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 rounded-xl font-bold text-xs transition mt-4 cursor-pointer shadow-md text-center"
+                    style={{ textAlign: 'left' }}
+                    className="w-full py-2.5 px-4 bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 rounded-xl font-bold text-xs transition mt-2 cursor-pointer shadow-md text-left"
                   >
                     Save Ad Preferences
                   </button>
