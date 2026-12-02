@@ -1014,11 +1014,11 @@ export default function AccountsCenter() {
 
             {activeSection === 'ads' && (
               <div style={{ textAlign: 'left' }} className="text-left w-full">
-                <div className="w-full flex items-center justify-between gap-2 mb-1">
-                  <h2 style={{ textAlign: 'left' }} className="text-lg font-bold text-white text-left whitespace-nowrap">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', marginBottom: '4px' }}>
+                  <h2 style={{ textAlign: 'left', whiteSpace: 'nowrap' }} className="text-lg font-bold text-white text-left">
                     Ad Preferences
                   </h2>
-                  <span className="text-[11px] font-medium text-emerald-400 whitespace-nowrap">
+                  <span style={{ fontSize: '11px', fontWeight: 500, color: '#34d399', whiteSpace: 'nowrap' }}>
                     {adSyncStatus === 'saving' ? 'Syncing...' : '● Account Synced'}
                   </span>
                 </div>
@@ -1029,7 +1029,7 @@ export default function AccountsCenter() {
                 <div style={{ textAlign: 'left' }} className="space-y-3 text-left w-full">
                   {/* 1. Personalized Ads */}
                   <div style={{ textAlign: 'left' }} className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-left">
-                    <div className="w-full flex items-center justify-between gap-3">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: '12px' }}>
                       <span style={{ textAlign: 'left' }} className="font-semibold text-sm text-white text-left">
                         Personalized Ads ({adPrefs.personalizedAds ? 'Active' : 'Off'})
                       </span>
@@ -1053,7 +1053,7 @@ export default function AccountsCenter() {
 
                   {/* 2. Sensitive Content Filter */}
                   <div style={{ textAlign: 'left' }} className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-left">
-                    <div className="w-full flex items-center justify-between gap-3">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: '12px' }}>
                       <span style={{ textAlign: 'left' }} className="font-semibold text-sm text-white text-left">
                         Sensitive Content Filter ({adPrefs.sensitiveContent ? 'Filtered' : 'Standard'})
                       </span>
@@ -1075,10 +1075,17 @@ export default function AccountsCenter() {
 
                   {/* 3. Ad Topics */}
                   <div style={{ textAlign: 'left' }} className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-left space-y-3">
-                    <div className="w-full flex items-center justify-between gap-2">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
                       <span
-                        style={{ textAlign: 'left' }}
-                        className="text-[11px] font-bold uppercase tracking-wider text-pink-400 text-left whitespace-nowrap"
+                        style={{
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.05em',
+                          color: '#f472b6',
+                          whiteSpace: 'nowrap',
+                          textAlign: 'left',
+                        }}
                       >
                         AD TOPICS
                       </span>
@@ -1088,14 +1095,21 @@ export default function AccountsCenter() {
                           setAdTopics([]);
                           persistAdPreferencesAndBackend(adPrefs, [], activityBasedAds);
                         }}
-                        className="ml-auto text-xs font-semibold text-slate-300 hover:text-pink-300 cursor-pointer whitespace-nowrap"
+                        style={{
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          color: '#cbd5e1',
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                          marginLeft: 'auto',
+                        }}
                       >
                         Clear
                       </button>
                     </div>
 
-                    {/* Add Topic Input & Button in a single horizontal row */}
-                    <div className="w-full flex items-center gap-2">
+                    {/* Add Topic Input & Button in a single horizontal row without overflow */}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', width: '100%', boxSizing: 'border-box' }}>
                       <input
                         type="text"
                         value={customTopicInput}
@@ -1107,12 +1121,36 @@ export default function AccountsCenter() {
                           }
                         }}
                         placeholder="Add new topic..."
-                        className="flex-1 min-w-0 bg-[#120e26] border border-purple-500/30 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-pink-500 text-left"
+                        style={{
+                          flex: '1 1 auto',
+                          minWidth: 0,
+                          width: '100%',
+                          backgroundColor: '#120e26',
+                          border: '1px solid rgba(168, 85, 247, 0.3)',
+                          borderRadius: '12px',
+                          padding: '8px 12px',
+                          fontSize: '12px',
+                          color: '#ffffff',
+                          textAlign: 'left',
+                          boxSizing: 'border-box',
+                        }}
                       />
                       <button
                         type="button"
                         onClick={handleAddCustomTopic}
-                        className="shrink-0 px-3.5 py-2 rounded-xl bg-pink-600/30 hover:bg-pink-600/50 border border-pink-500/50 text-pink-200 text-xs font-bold cursor-pointer whitespace-nowrap"
+                        style={{
+                          flexShrink: 0,
+                          whiteSpace: 'nowrap',
+                          padding: '8px 12px',
+                          borderRadius: '12px',
+                          backgroundColor: 'rgba(219, 39, 119, 0.3)',
+                          border: '1px solid rgba(236, 72, 153, 0.5)',
+                          color: '#fbcfe8',
+                          fontSize: '12px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          boxSizing: 'border-box',
+                        }}
                       >
                         + Add Topic
                       </button>
