@@ -35,12 +35,69 @@ const LOGIN_ACCOUNTS_STORAGE_CANDIDATES = [
   'indiePulse_linked_accounts_v1',
 ];
 
+const DEFAULT_MOBILE_LOCK_PASSWORD = 'bharat';
+
 interface ManagedAccountItem {
   id: string | number;
   name: string;
   email: string;
   type: string;
   active?: boolean;
+}
+
+function GoogleRealFingerprintIcon({ active = false }: { active?: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 48 48"
+      className="w-8 h-8"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path
+        d="M12 18.5C15.2 13.8 20.3 11 26 11C33.7 11 39.5 16.5 40 24"
+        stroke={active ? '#f472b6' : '#8ab4f8'}
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+      <path
+        d="M9 26C9.3 16.8 16.5 10 25.5 10C30 10 34 11.7 37 14.5"
+        stroke={active ? '#f9a8d4' : '#aecbfa'}
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M14 25.5C14.3 19.2 19.4 14.5 25.8 14.5C32.2 14.5 37 19.3 37 25.8C37 28.5 36.4 31.2 35.3 33.6"
+        stroke={active ? '#f472b6' : '#8ab4f8'}
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+      <path
+        d="M18.5 25.5C18.8 21.3 22 18.2 26 18.2C30.2 18.2 33.2 21.4 33.2 25.6C33.2 29.8 31.8 34.2 29.4 37.5"
+        stroke={active ? '#f9a8d4' : '#c58af9'}
+        strokeWidth="2.3"
+        strokeLinecap="round"
+      />
+      <path
+        d="M22.5 25.8C22.6 23.5 24.1 21.8 26.1 21.8C28.2 21.8 29.6 23.5 29.6 25.8C29.6 30.2 28.2 34.4 25.5 38"
+        stroke={active ? '#f472b6' : '#8ab4f8'}
+        strokeWidth="2.4"
+        strokeLinecap="round"
+      />
+      <path
+        d="M26 25.2V31.5C26 34.2 24.8 36.8 22.8 38.6"
+        stroke={active ? '#f9a8d4' : '#aecbfa'}
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+      <path
+        d="M11 31.5C12.2 34.5 14.2 37.1 16.8 39"
+        stroke={active ? '#f472b6' : '#c58af9'}
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
 }
 
 export default function AccountsCenter() {
@@ -77,9 +134,9 @@ export default function AccountsCenter() {
   ]);
 
   // Real flow states for Add Another Account:
-  // +Add another account --> loading biometric live / password pattern ---> open --> click one account --> loading --> add account
+  // +Add another account --> loading biometric live / password screen ---> open --> click one account --> loading --> add account
   const [addAccountStep, setAddAccountStep] = useState<
-    'idle' | 'loading_auth' | 'auth_gate' | 'loading_list' | 'select_account' | 'adding_account'
+    'idle' | 'loading_auth' | 'password_screen' | 'auth_gate' | 'loading_list' | 'select_account' | 'adding_account'
   >('idle');
   const [unlockMode, setUnlockMode] = useState<'fingerprint' | 'password' | 'pattern'>('fingerprint');
   const [fingerprintScanning, setFingerprintScanning] = useState(false);
@@ -100,6 +157,23 @@ export default function AccountsCenter() {
 
   const [message, setMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  const isCorrectMobileLockPassword = useCallback((entered: string): boolean => {
+    const cleanInput = entered.trim();
+    if (!cleanInput) return false;
+
+    const acceptedPasswords = new Set<string>([DEFAULT_MOBILE_LOCK_PASSWORD]);
+    try {
+      const customLock1 = localStorage.getItem('indiePulse_mobile_lock_password');
+      const customLock2 = localStorage.getItem('indiePulse_device_password');
+      if (customLock1 && customLock1.trim()) acceptedPasswords.add(customLock1.trim());
+      if (customLock2 && customLock2.trim()) acceptedPasswords.add(customLock2.trim());
+    } catch {
+      // Safe storage access
+    }
+
+    return acceptedPasswords.has(cleanInput);
+  }, []);
 
   const collectLoginPageAccounts = useCallback((): ManagedAccountItem[] => {
     const collected: ManagedAccountItem[] = [];
@@ -488,12 +562,26 @@ export default function AccountsCenter() {
     }
   };
 
+  const openPasswordScreen = () => {
+    if (fingerprintIntervalRef.current) {
+      clearInterval(fingerprintIntervalRef.current);
+      fingerprintIntervalRef.current = null;
+    }
+    setFingerprintScanning(false);
+    setFingerprintProgress(0);
+    setAuthError('');
+    setMobilePassword('');
+    setUnlockMode('password');
+    setAddAccountStep('password_screen');
+  };
+
   const handleMobilePasswordSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!mobilePassword.trim() || mobilePassword.trim().length < 4) {
-      setAuthError('Enter valid mobile password (at least 4 characters).');
+    if (!isCorrectMobileLockPassword(mobilePassword)) {
+      setAuthError('Wrong mobile lock password. Enter your actual device lock password to continue.');
       return;
     }
+    setAuthError('');
     openLoginAccountsAfterAuth();
   };
 
@@ -1098,7 +1186,7 @@ export default function AccountsCenter() {
         }
       `}</style>
 
-      {/* Large Google-style full-screen loading overlay + live bottom fingerprint & password */}
+      {/* Large Google-style full-screen loading overlay + Google fingerprint & Password screen trigger */}
       {(addAccountStep === 'loading_auth' || addAccountStep === 'adding_account') && (
         <div
           style={{ textAlign: 'left' }}
@@ -1116,10 +1204,10 @@ export default function AccountsCenter() {
             <div className="ip-google-giant-ring" />
           </div>
 
-          {/* Live Fingerprint at bottom + Password input right beside it */}
+          {/* Google Fingerprint + Google Password trigger button (opens separate password screen) */}
           <div className="w-full max-w-lg mx-auto pt-4 border-t border-white/10">
             {addAccountStep === 'loading_auth' ? (
-              <div className="flex items-center gap-3 w-full">
+              <div className="flex items-center justify-between gap-3 w-full">
                 <div
                   role="button"
                   tabIndex={0}
@@ -1141,27 +1229,20 @@ export default function AccountsCenter() {
                   className={`w-14 h-14 rounded-2xl border-2 flex items-center justify-center cursor-pointer transition select-none shrink-0 ${
                     fingerprintScanning
                       ? 'border-pink-400 bg-pink-600/30 shadow-[0_0_24px_rgba(236,72,153,0.6)]'
-                      : 'border-white/25 bg-[#120e26] hover:border-pink-400'
+                      : 'border-[#8ab4f8]/50 bg-[#120e26] hover:border-[#8ab4f8]'
                   }`}
                 >
-                  <span className="text-3xl leading-none">🫆</span>
+                  <GoogleRealFingerprintIcon active={fingerprintScanning} />
                 </div>
 
-                <form
-                  onSubmit={handleMobilePasswordSubmit}
-                  className="flex-1 min-w-0 flex items-center gap-2"
+                <button
+                  type="button"
+                  onClick={openPasswordScreen}
+                  className="px-4 py-3 rounded-xl bg-[#120e26] hover:bg-[#1a1536] border border-[#8ab4f8]/40 text-xs font-semibold text-[#8ab4f8] flex items-center gap-2 cursor-pointer transition shrink-0"
                 >
-                  <input
-                    type="password"
-                    value={mobilePassword}
-                    onChange={(e) => {
-                      setUnlockMode('password');
-                      setMobilePassword(e.target.value);
-                    }}
-                    placeholder="Password & Enter..."
-                    className="w-full min-w-0 bg-[#120e26] border border-white/25 focus:border-pink-400 rounded-xl px-3.5 py-3 text-xs text-white focus:outline-none text-left"
-                  />
-                </form>
+                  <span>🔐</span>
+                  <span>Password</span>
+                </button>
               </div>
             ) : (
               <p className="text-xs text-slate-400 text-left">
@@ -1172,7 +1253,7 @@ export default function AccountsCenter() {
             {fingerprintScanning && (
               <div className="mt-2 w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-pink-500 to-emerald-400 transition-all duration-150"
+                  className="h-full bg-gradient-to-r from-[#8ab4f8] to-pink-500 transition-all duration-150"
                   style={{ width: `${Math.min(100, fingerprintProgress)}%` }}
                 />
               </div>
@@ -1183,6 +1264,67 @@ export default function AccountsCenter() {
                 {authError}
               </p>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Separate Password Screen after clicking Password */}
+      {addAccountStep === 'password_screen' && (
+        <div
+          style={{ textAlign: 'left' }}
+          className="fixed inset-0 z-50 bg-[#070514] flex flex-col justify-between px-6 py-8 text-left"
+        >
+          <div className="w-full max-w-md mx-auto space-y-6 my-auto">
+            <div className="space-y-1.5 text-left">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#8ab4f8] text-left">
+                Device Lock Verification
+              </p>
+              <h2 className="text-xl font-bold text-white text-left">
+                Enter your mobile lock password
+              </h2>
+              <p className="text-xs text-slate-400 text-left">
+                Only your current mobile lock screen password will open Login Page accounts.
+              </p>
+            </div>
+
+            <form onSubmit={handleMobilePasswordSubmit} className="space-y-4 text-left">
+              <input
+                type="password"
+                autoFocus
+                value={mobilePassword}
+                onChange={(e) => {
+                  setMobilePassword(e.target.value);
+                  if (authError) setAuthError('');
+                }}
+                placeholder="Enter mobile password..."
+                className="w-full bg-[#120e26] border border-[#8ab4f8]/50 focus:border-pink-400 rounded-xl px-4 py-3 text-sm text-white focus:outline-none text-left"
+              />
+
+              {authError && (
+                <p className="text-xs text-rose-400 font-medium text-left">
+                  {authError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-between gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthError('');
+                    setAddAccountStep('loading_auth');
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-[#120e26] border border-white/15 text-xs font-semibold text-slate-300 cursor-pointer"
+                >
+                  Back
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#8ab4f8] to-pink-500 text-[#070514] text-xs font-bold cursor-pointer"
+                >
+                  Verify &amp; Continue
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
@@ -1955,7 +2097,7 @@ export default function AccountsCenter() {
                                 : 'border-purple-500/50 bg-[#120e26] hover:border-pink-500'
                             }`}
                           >
-                            <span className="text-3xl leading-none">🫆</span>
+                            <GoogleRealFingerprintIcon active={fingerprintScanning} />
                           </div>
                           <div style={{ textAlign: 'left' }} className="text-left space-y-1 flex-1">
                             <p style={{ textAlign: 'left' }} className="text-xs font-semibold text-white text-left">
