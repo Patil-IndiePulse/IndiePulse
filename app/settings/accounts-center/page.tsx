@@ -92,6 +92,12 @@ export default function AccountsCenter() {
   const [loginPageAccounts, setLoginPageAccounts] = useState<ManagedAccountItem[]>([]);
   const [addingAccountName, setAddingAccountName] = useState('');
 
+  // Long-press delete states for managed accounts and login page accounts
+  const [longPressedManagedId, setLongPressedManagedId] = useState<string | number | null>(null);
+  const [longPressedLoginKey, setLongPressedLoginKey] = useState<string | null>(null);
+  const accountLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const accountLongPressTriggeredRef = useRef<boolean>(false);
+
   const [message, setMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -338,6 +344,9 @@ export default function AccountsCenter() {
       if (fingerprintIntervalRef.current) {
         clearInterval(fingerprintIntervalRef.current);
       }
+      if (accountLongPressTimerRef.current) {
+        clearTimeout(accountLongPressTimerRef.current);
+      }
     };
   }, []);
 
@@ -422,9 +431,6 @@ export default function AccountsCenter() {
     setFingerprintProgress(0);
     setUnlockMode('fingerprint');
     setAddAccountStep('loading_auth');
-    setTimeout(() => {
-      setAddAccountStep('auth_gate');
-    }, 900);
   };
 
   const openLoginAccountsAfterAuth = useCallback(() => {
@@ -446,29 +452,9 @@ export default function AccountsCenter() {
   const startLiveFingerprintTouch = async () => {
     if (fingerprintScanning) return;
     setAuthError('');
+    setUnlockMode('fingerprint');
     setFingerprintScanning(true);
-    setFingerprintProgress(15);
-
-    try {
-      if (
-        typeof window !== 'undefined' &&
-        'PublicKeyCredential' in window &&
-        navigator.credentials &&
-        typeof navigator.credentials.get === 'function'
-      ) {
-        const challenge = new Uint8Array(16);
-        window.crypto.getRandomValues(challenge);
-        await navigator.credentials.get({
-          publicKey: {
-            challenge,
-            timeout: 12000,
-            userVerification: 'required',
-          },
-        });
-      }
-    } catch {
-      // Continue with live fingerprint scan progression
-    }
+    setFingerprintProgress(18);
 
     if (fingerprintIntervalRef.current) {
       clearInterval(fingerprintIntervalRef.current);
@@ -486,9 +472,9 @@ export default function AccountsCenter() {
           }, 120);
           return 100;
         }
-        return prev + 22;
+        return prev + 24;
       });
-    }, 110);
+    }, 100);
   };
 
   const stopLiveFingerprintTouch = () => {
@@ -513,6 +499,7 @@ export default function AccountsCenter() {
 
   const handlePatternDotTouch = (dotIdx: number) => {
     setAuthError('');
+    setUnlockMode('pattern');
     setPatternNodes((prev) => {
       if (prev.includes(dotIdx)) return prev;
       const next = [...prev, dotIdx];
@@ -527,6 +514,10 @@ export default function AccountsCenter() {
   };
 
   const handleSelectLoginAccountToAdd = async (selectedAcc: ManagedAccountItem) => {
+    if (accountLongPressTriggeredRef.current) {
+      accountLongPressTriggeredRef.current = false;
+      return;
+    }
     setAddingAccountName(selectedAcc.name);
     setAddAccountStep('adding_account');
 
@@ -555,12 +546,16 @@ export default function AccountsCenter() {
       await persistManagedAccountsToBackend(updatedAccounts, newlyActive);
       setAddAccountStep('idle');
       setAddingAccountName('');
-      setMessage(`${selectedAcc.name} added to Manage Accounts & saved to backend!`);
+      setMessage(`${selectedAcc.name} added across the platform & active!`);
       setTimeout(() => setMessage(''), 3500);
     }, 850);
   };
 
   const handleSwitchManagedAccount = async (targetId: string | number) => {
+    if (accountLongPressTriggeredRef.current) {
+      accountLongPressTriggeredRef.current = false;
+      return;
+    }
     const updatedAccounts = accountsList.map((a) => ({
       ...a,
       active: a.id === targetId,
@@ -572,6 +567,97 @@ export default function AccountsCenter() {
       setMessage(`Switched active account to ${activeAcc.name}!`);
       setTimeout(() => setMessage(''), 3000);
     }
+  };
+
+  const startAccountLongPress = (
+    kind: 'managed' | 'login',
+    targetId: string | number,
+    loginKey?: string
+  ) => {
+    accountLongPressTriggeredRef.current = false;
+    if (accountLongPressTimerRef.current) {
+      clearTimeout(accountLongPressTimerRef.current);
+    }
+    accountLongPressTimerRef.current = setTimeout(() => {
+      accountLongPressTriggeredRef.current = true;
+      if (kind === 'managed') {
+        setLongPressedManagedId(targetId);
+      } else if (loginKey) {
+        setLongPressedLoginKey(loginKey);
+      }
+    }, 450);
+  };
+
+  const cancelAccountLongPress = () => {
+    if (accountLongPressTimerRef.current) {
+      clearTimeout(accountLongPressTimerRef.current);
+      accountLongPressTimerRef.current = null;
+    }
+  };
+
+  const handleDeleteManagedAccount = async (targetId: string | number) => {
+    const remaining = accountsList.filter((a) => a.id !== targetId);
+    const finalAccounts =
+      remaining.length > 0
+        ? remaining.map((a, idx) => ({
+            ...a,
+            active: remaining.some((item) => item.active) ? Boolean(a.active) : idx === 0,
+          }))
+        : [
+            {
+              id: 1,
+              name: 'IndiePulse Main Account',
+              email: 'creator@indiepulse.com',
+              type: 'Primary',
+              active: true,
+            },
+          ];
+
+    const activeAcc = finalAccounts.find((a) => a.active) || finalAccounts[0];
+    setAccountsList(finalAccounts);
+    setLongPressedManagedId(null);
+    await persistManagedAccountsToBackend(finalAccounts, activeAcc);
+    setMessage('Account removed from list!');
+    setTimeout(() => setMessage(''), 2500);
+  };
+
+  const handleDeleteLoginPageAccount = (accToDelete: ManagedAccountItem, loginKey: string) => {
+    const filtered = loginPageAccounts.filter(
+      (item) =>
+        !(
+          item.email.toLowerCase() === accToDelete.email.toLowerCase() &&
+          item.name.toLowerCase() === accToDelete.name.toLowerCase()
+        )
+    );
+    setLoginPageAccounts(filtered);
+    if (longPressedLoginKey === loginKey) {
+      setLongPressedLoginKey(null);
+    }
+
+    try {
+      for (const storageKey of LOGIN_ACCOUNTS_STORAGE_CANDIDATES) {
+        const rawVal = localStorage.getItem(storageKey);
+        if (!rawVal) continue;
+        const parsed = JSON.parse(rawVal);
+        if (Array.isArray(parsed)) {
+          const nextArr = parsed.filter((item: any) => {
+            const itemName = (item?.name || item?.fullName || item?.username || '').toString().toLowerCase();
+            const itemEmail = (item?.email || item?.userEmail || '').toString().toLowerCase();
+            return !(
+              itemName === accToDelete.name.toLowerCase() &&
+              itemEmail === accToDelete.email.toLowerCase()
+            );
+          });
+          localStorage.setItem(storageKey, JSON.stringify(nextArr));
+        }
+      }
+      window.dispatchEvent(new Event('storage'));
+    } catch {
+      // Safe storage update
+    }
+
+    setMessage(`${accToDelete.name} deleted!`);
+    setTimeout(() => setMessage(''), 2500);
   };
 
   const persistSecurityAndBackend = async (
@@ -966,6 +1052,24 @@ export default function AccountsCenter() {
           cursor: pointer;
           box-sizing: border-box;
         }
+        .ip-tap-delete-btn {
+          margin-left: auto;
+          flex: 0 0 auto;
+          width: auto;
+          max-width: fit-content;
+          flex-shrink: 0;
+          white-space: nowrap;
+          padding: 6px 10px;
+          border-radius: 8px;
+          background-color: #e11d48;
+          border: 1px solid #fb7185;
+          color: #ffffff;
+          font-size: 11px;
+          font-weight: 700;
+          line-height: 1;
+          cursor: pointer;
+          box-sizing: border-box;
+        }
         @keyframes ipGoogleSpin {
           0% {
             transform: rotate(0deg);
@@ -974,35 +1078,111 @@ export default function AccountsCenter() {
             transform: rotate(360deg);
           }
         }
-        .ip-google-spinner {
-          width: 48px;
-          height: 48px;
+        .ip-google-giant-ring {
+          width: 124px;
+          height: 124px;
           border-radius: 9999px;
-          border: 4px solid rgba(236, 72, 153, 0.25);
-          border-top-color: #ec4899;
-          border-right-color: #a855f7;
+          border: 8px solid rgba(255, 255, 255, 0.14);
+          border-top-color: #8ab4f8;
+          border-right-color: #ec4899;
+          animation: ipGoogleSpin 0.9s linear infinite;
+        }
+        .ip-google-spinner {
+          width: 56px;
+          height: 56px;
+          border-radius: 9999px;
+          border: 5px solid rgba(236, 72, 153, 0.25);
+          border-top-color: #8ab4f8;
+          border-right-color: #ec4899;
           animation: ipGoogleSpin 0.85s linear infinite;
         }
       `}</style>
 
-      {/* Large Google-style full-screen loading overlay */}
+      {/* Large Google-style full-screen loading overlay + live bottom fingerprint & password */}
       {(addAccountStep === 'loading_auth' || addAccountStep === 'adding_account') && (
         <div
           style={{ textAlign: 'left' }}
-          className="fixed inset-0 z-50 bg-[#070514]/95 backdrop-blur-md flex flex-col justify-center px-6 text-left"
+          className="fixed inset-0 z-50 bg-[#070514] flex flex-col justify-between px-6 py-8 text-left"
         >
-          <div className="max-w-md w-full mx-auto space-y-4 text-left">
-            <div className="ip-google-spinner" />
-            <p style={{ textAlign: 'left' }} className="text-lg font-bold text-white text-left">
+          <div className="pt-4 text-center w-full">
+            <p className="text-sm font-medium text-slate-300 text-center">
               {addAccountStep === 'loading_auth'
                 ? 'Checking info...'
                 : `Adding ${addingAccountName || 'account'}...`}
             </p>
-            <p style={{ textAlign: 'left' }} className="text-xs text-slate-400 text-left">
-              {addAccountStep === 'loading_auth'
-                ? 'Loading biometric & device unlock...'
-                : 'Adding account across the platform...'}
-            </p>
+          </div>
+
+          <div className="flex flex-col items-center justify-center my-auto w-full">
+            <div className="ip-google-giant-ring" />
+          </div>
+
+          {/* Live Fingerprint at bottom + Password input right beside it */}
+          <div className="w-full max-w-lg mx-auto pt-4 border-t border-white/10">
+            {addAccountStep === 'loading_auth' ? (
+              <div className="flex items-center gap-3 w-full">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onMouseDown={startLiveFingerprintTouch}
+                  onMouseUp={stopLiveFingerprintTouch}
+                  onMouseLeave={stopLiveFingerprintTouch}
+                  onTouchStart={(e) => {
+                    e.preventDefault();
+                    startLiveFingerprintTouch();
+                  }}
+                  onTouchEnd={stopLiveFingerprintTouch}
+                  onTouchCancel={stopLiveFingerprintTouch}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      startLiveFingerprintTouch();
+                    }
+                  }}
+                  className={`w-14 h-14 rounded-2xl border-2 flex items-center justify-center cursor-pointer transition select-none shrink-0 ${
+                    fingerprintScanning
+                      ? 'border-pink-400 bg-pink-600/30 shadow-[0_0_24px_rgba(236,72,153,0.6)]'
+                      : 'border-white/25 bg-[#120e26] hover:border-pink-400'
+                  }`}
+                >
+                  <span className="text-3xl leading-none">🫆</span>
+                </div>
+
+                <form
+                  onSubmit={handleMobilePasswordSubmit}
+                  className="flex-1 min-w-0 flex items-center gap-2"
+                >
+                  <input
+                    type="password"
+                    value={mobilePassword}
+                    onChange={(e) => {
+                      setUnlockMode('password');
+                      setMobilePassword(e.target.value);
+                    }}
+                    placeholder="Password & Enter..."
+                    className="w-full min-w-0 bg-[#120e26] border border-white/25 focus:border-pink-400 rounded-xl px-3.5 py-3 text-xs text-white focus:outline-none text-left"
+                  />
+                </form>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400 text-left">
+                Adding account across the platform...
+              </p>
+            )}
+
+            {fingerprintScanning && (
+              <div className="mt-2 w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-pink-500 to-emerald-400 transition-all duration-150"
+                  style={{ width: `${Math.min(100, fingerprintProgress)}%` }}
+                />
+              </div>
+            )}
+
+            {authError && (
+              <p className="mt-2 text-[11px] text-rose-400 text-left">
+                {authError}
+              </p>
+            )}
           </div>
         </div>
       )}
@@ -1153,7 +1333,7 @@ export default function AccountsCenter() {
                       Ad preferences
                     </p>
                     <p className="text-xs text-slate-400 mt-0.5 text-left">Manage personalized ads and topics</p>
-</div>
+                  </div>
                 </div>
                 <span className="text-slate-400 group-hover:text-white transition-colors text-sm shrink-0 pl-2">›</span>
               </button>
@@ -1817,7 +1997,7 @@ export default function AccountsCenter() {
                           Connect at least 4 dots to open ({patternNodes.length}/4).
                         </p>
                         <div
-                          onPointerDown={() =>setIsDrawingPattern(true)}
+                          onPointerDown={() => setIsDrawingPattern(true)}
                           onPointerUp={() => setIsDrawingPattern(false)}
                           onPointerLeave={() => setIsDrawingPattern(false)}
                           className="grid grid-cols-3 gap-3 w-40 p-3 bg-[#120e26] border border-purple-500/35 rounded-2xl touch-none"
@@ -1865,7 +2045,7 @@ export default function AccountsCenter() {
 
                 {addAccountStep === 'loading_list' && (
                   <div style={{ textAlign: 'left' }} className="p-5 bg-[#070514] border border-purple-500/30 rounded-xl text-left space-y-3">
-                    <div className="ip-google-spinner" />
+                    <div className="ip-google-giant-ring" />
                     <p style={{ textAlign: 'left' }} className="text-xs font-bold text-emerald-400 text-left">
                       Opening Login Page accounts...
                     </p>
@@ -1890,57 +2070,111 @@ export default function AccountsCenter() {
                       </p>
                     ) : (
                       <div className="space-y-2 text-left">
-                        {loginPageAccounts.map((loginAcc, idx) => (
-                          <button
-                            key={`${loginAcc.id}_${idx}`}
-                            type="button"
-                            onClick={() => handleSelectLoginAccountToAdd(loginAcc)}
-                            style={{ textAlign: 'left' }}
-                            className="w-full flex items-center justify-between gap-2 p-3 bg-[#120e26] hover:bg-purple-950/50 border border-purple-500/30 rounded-xl cursor-pointer transition text-left"
-                          >
-                            <div className="text-left min-w-0">
-                              <p style={{ textAlign: 'left' }} className="text-xs font-semibold text-white truncate text-left">
-                                {loginAcc.name}
-                              </p>
-                              <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 truncate text-left">
-                                {loginAcc.email}
-                              </p>
+                        {loginPageAccounts.map((loginAcc, idx) => {
+                          const loginKey = `${loginAcc.id}_${idx}`;
+                          const showTapDelete = longPressedLoginKey === loginKey;
+                          return (
+                            <div
+                              key={loginKey}
+                              onClick={() => handleSelectLoginAccountToAdd(loginAcc)}
+                              onMouseDown={() => startAccountLongPress('login', loginAcc.id, loginKey)}
+                              onMouseUp={cancelAccountLongPress}
+                              onMouseLeave={cancelAccountLongPress}
+                              onTouchStart={() => startAccountLongPress('login', loginAcc.id, loginKey)}
+                              onTouchEnd={cancelAccountLongPress}
+                              onTouchCancel={cancelAccountLongPress}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                setLongPressedLoginKey(loginKey);
+                              }}
+                              style={{ textAlign: 'left' }}
+                              className="w-full flex items-center justify-between gap-2 p-3 bg-[#120e26] hover:bg-purple-950/50 border border-purple-500/30 rounded-xl cursor-pointer transition text-left"
+                            >
+                              <div className="text-left min-w-0">
+                                <p style={{ textAlign: 'left' }} className="text-xs font-semibold text-white truncate text-left">
+                                  {loginAcc.name}
+                                </p>
+                                <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 truncate text-left">
+                                  {loginAcc.email}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {showTapDelete && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDeleteLoginPageAccount(loginAcc, loginKey);
+                                    }}
+                                    className="ip-tap-delete-btn"
+                                  >
+                                    Delete
+                                  </button>
+                                )}
+                                <span className="text-[11px] font-bold text-pink-400 shrink-0">
+                                  + Add
+                                </span>
+                              </div>
                             </div>
-                            <span className="text-[11px] font-bold text-pink-400 shrink-0">
-                              + Add
-                            </span>
-                          </button>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
                 )}
 
                 <div className="space-y-3 text-left mt-3">
-                  {accountsList.map((acc) => (
-                    <div
-                      key={acc.id}
-                      onClick={() => handleSwitchManagedAccount(acc.id)}
-                      className="flex items-center justify-between p-3 bg-[#070514] border border-purple-500/30 rounded-xl text-sm cursor-pointer hover:border-pink-500/40 transition"
-                    >
-                      <div className="text-left min-w-0">
-                        <p style={{ textAlign: 'left' }} className="font-medium text-left truncate">{acc.name}</p>
-                        {acc.email && (
-                          <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 text-left truncate">{acc.email}</p>
-                        )}
-                        <span style={{ textAlign: 'left' }} className="text-xs text-pink-400 text-left">{acc.type}</span>
-                      </div>
-                      <span
-                        className={`text-xs px-2 py-1 rounded shrink-0 ${
-                          acc.active !== false
-                            ? 'bg-emerald-500/20 text-emerald-400'
-                            : 'bg-purple-500/20 text-purple-300'
-                        }`}
+                  {accountsList.map((acc) => {
+                    const showTapDelete = longPressedManagedId === acc.id;
+                    return (
+                      <div
+                        key={acc.id}
+                        onClick={() => handleSwitchManagedAccount(acc.id)}
+                        onMouseDown={() => startAccountLongPress('managed', acc.id)}
+                        onMouseUp={cancelAccountLongPress}
+                        onMouseLeave={cancelAccountLongPress}
+                        onTouchStart={() => startAccountLongPress('managed', acc.id)}
+                        onTouchEnd={cancelAccountLongPress}
+                        onTouchCancel={cancelAccountLongPress}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setLongPressedManagedId(acc.id);
+                        }}
+                        className="flex items-center justify-between gap-2 p-3 bg-[#070514] border border-purple-500/30 rounded-xl text-sm cursor-pointer hover:border-pink-500/40 transition"
                       >
-                        {acc.active !== false ? 'Active' : 'Switch'}
-                      </span>
-                    </div>
-                  ))}
+                        <div className="text-left min-w-0">
+                          <p style={{ textAlign: 'left' }} className="font-medium text-left truncate">{acc.name}</p>
+                          {acc.email && (
+                            <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 text-left truncate">{acc.email}</p>
+                          )}
+                          <span style={{ textAlign: 'left' }} className="text-xs text-pink-400 text-left">{acc.type}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {showTapDelete && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteManagedAccount(acc.id);
+                              }}
+                              className="ip-tap-delete-btn"
+                            >
+                              Delete
+                            </button>
+                          )}
+                          <span
+                            className={`text-xs px-2 py-1 rounded shrink-0 ${
+                              acc.active !== false
+                                ? 'bg-emerald-500/20 text-emerald-400'
+                                : 'bg-purple-500/20 text-purple-300'
+                            }`}
+                          >
+                            {acc.active !== false ? 'Active' : 'Switch'}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
 
                   {addAccountStep === 'idle' && (
                     <button
@@ -1959,4 +2193,4 @@ export default function AccountsCenter() {
       </div>
     </main>
   );
-} 
+}
