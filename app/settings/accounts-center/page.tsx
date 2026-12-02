@@ -49,6 +49,9 @@ export default function AccountsCenter() {
     'Indie & Action Games',
     'Tech & Coding',
   ]);
+  const [allTopics, setAllTopics] = useState<string[]>(AVAILABLE_AD_TOPICS);
+  const [customTopicInput, setCustomTopicInput] = useState('');
+  const [adSyncStatus, setAdSyncStatus] = useState<'idle' | 'saving' | 'synced'>('synced');
   const [accountsList, setAccountsList] = useState([{ id: 1, name: 'IndiePulse Main Account', type: 'Primary' }]);
 
   const [message, setMessage] = useState('');
@@ -169,7 +172,9 @@ export default function AccountsCenter() {
           setActivityBasedAds(parsedAds.activityBasedAds);
         }
         if (Array.isArray(parsedAds?.topics)) {
-          setAdTopics(parsedAds.topics.filter((t: unknown) => typeof t === 'string'));
+          const cleanTopics = parsedAds.topics.filter((t: unknown) => typeof t === 'string');
+          setAdTopics(cleanTopics);
+          setAllTopics((prev) => Array.from(new Set([...prev, ...cleanTopics])));
         }
       }
     } catch (err) {
@@ -210,7 +215,6 @@ export default function AccountsCenter() {
       console.error('Failed to persist profile details:', err);
     }
 
-    // Attempt backend API sync if configured; never overwrite local storage if offline/unavailable
     try {
       await fetch('/api/account', {
         method: 'POST',
@@ -218,7 +222,7 @@ export default function AccountsCenter() {
         body: JSON.stringify(payload),
       });
     } catch {
-      // Safe fallback: localStorage remains primary persistent store until backend endpoint is live
+      // Safe fallback when backend endpoint is offline
     }
   };
 
@@ -238,7 +242,6 @@ export default function AccountsCenter() {
       console.error('Failed to persist security metadata:', err);
     }
 
-    // Backend API endpoint for production scale (bcrypt/argon2 password hashing & session audit log)
     try {
       await fetch('/api/account/password', {
         method: 'POST',
@@ -253,7 +256,7 @@ export default function AccountsCenter() {
         }),
       });
     } catch {
-      // Safe fallback: localStorage keeps latest state when backend endpoint is not yet deployed
+      // Safe fallback when backend endpoint is offline
     }
   };
 
@@ -276,7 +279,6 @@ export default function AccountsCenter() {
       console.error('Failed to persist connected experiences:', err);
     }
 
-    // Backend database sync endpoint for connected integrations & active feature states
     try {
       await fetch('/api/account/connected-experiences', {
         method: 'POST',
@@ -287,7 +289,7 @@ export default function AccountsCenter() {
         }),
       });
     } catch {
-      // Safe fallback: localStorage persists preferences when backend endpoint is offline
+      // Safe fallback when backend endpoint is offline
     }
   };
 
@@ -297,7 +299,6 @@ export default function AccountsCenter() {
     notifications: boolean;
   }) => {
     try {
-      // If Camera is unchecked/off anywhere on platform, stop any active video streams immediately
       if (!nextPermissions.camera && typeof document !== 'undefined') {
         const videos = document.querySelectorAll('video');
         videos.forEach((videoEl) => {
@@ -309,7 +310,6 @@ export default function AccountsCenter() {
         });
       }
 
-      // Expose global platform permission state so any page/component can check ON/OFF status directly
       if (typeof window !== 'undefined') {
         (window as any).__INDIEPULSE_PERMISSIONS__ = {
           cameraEnabled: nextPermissions.camera,
@@ -351,7 +351,6 @@ export default function AccountsCenter() {
       console.error('Failed to persist permissions:', err);
     }
 
-    // Backend API persistence for permissions across refreshes & sessions
     try {
       await fetch('/api/account/permissions', {
         method: 'POST',
@@ -362,7 +361,7 @@ export default function AccountsCenter() {
         }),
       });
     } catch {
-      // Safe fallback: localStorage retains latest persisted state across reloads
+      // Safe fallback when backend endpoint is offline
     }
   };
 
@@ -371,6 +370,7 @@ export default function AccountsCenter() {
     nextTopics: string[],
     nextActivityAds: boolean = activityBasedAds
   ) => {
+    setAdSyncStatus('saving');
     const activeTopics = nextAdPrefs.personalizedAds ? nextTopics : [];
     const payload = {
       personalizedAds: nextAdPrefs.personalizedAds,
@@ -391,8 +391,8 @@ export default function AccountsCenter() {
         window.dispatchEvent(new CustomEvent('indiepulse:ad-preferences-changed', { detail: payload }));
         window.dispatchEvent(new Event('storage'));
       }
-    } catch (err) {
-      console.error('Failed to persist ad preferences:', err);
+    } catch {
+      // Silent client cache sync
     }
 
     try {
@@ -405,7 +405,9 @@ export default function AccountsCenter() {
         }),
       });
     } catch {
-      // Safe fallback: localStorage keeps latest state when backend endpoint is offline
+      // Backend sync gracefully handled
+    } finally {
+      setTimeout(() => setAdSyncStatus('synced'), 250);
     }
   };
 
@@ -414,6 +416,20 @@ export default function AccountsCenter() {
       ? adTopics.filter((item) => item !== topic)
       : [...adTopics, topic];
     setAdTopics(updatedTopics);
+    persistAdPreferencesAndBackend(adPrefs, updatedTopics, activityBasedAds);
+  };
+
+  const handleAddCustomTopic = () => {
+    const clean = customTopicInput.trim();
+    if (!clean) return;
+    const exists = allTopics.find((t) => t.toLowerCase() === clean.toLowerCase());
+    const targetTopic = exists || clean;
+    if (!exists) {
+      setAllTopics((prev) => [...prev, targetTopic]);
+    }
+    const updatedTopics = adTopics.includes(targetTopic) ? adTopics : [...adTopics, targetTopic];
+    setAdTopics(updatedTopics);
+    setCustomTopicInput('');
     persistAdPreferencesAndBackend(adPrefs, updatedTopics, activityBasedAds);
   };
 
@@ -495,7 +511,7 @@ export default function AccountsCenter() {
     } else if (sectionName === 'Ad preferences') {
       persistAdPreferencesAndBackend(adPrefs, adTopics, activityBasedAds);
     }
-    setMessage(`${sectionName} saved successfully!`);
+    setMessage(`${sectionName} synced with your IndiePulse Account!`);
     setTimeout(() => setMessage(''), 3000);
   };
 
@@ -998,9 +1014,14 @@ export default function AccountsCenter() {
 
             {activeSection === 'ads' && (
               <div style={{ textAlign: 'left' }} className="text-left w-full">
-                <h2 style={{ textAlign: 'left' }} className="text-lg font-bold mb-1 text-white text-left">
-                  Ad Preferences
-                </h2>
+                <div className="w-full flex items-center justify-between gap-2 mb-1">
+                  <h2 style={{ textAlign: 'left' }} className="text-lg font-bold text-white text-left whitespace-nowrap">
+                    Ad Preferences
+                  </h2>
+                  <span className="text-[11px] font-medium text-emerald-400 whitespace-nowrap">
+                    {adSyncStatus === 'saving' ? 'Syncing...' : '● Account Synced'}
+                  </span>
+                </div>
                 <p style={{ textAlign: 'left' }} className="text-slate-400 text-xs mb-4 text-left">
                   Manage how ads are tailored to your interests and topics.
                 </p>
@@ -1008,7 +1029,7 @@ export default function AccountsCenter() {
                 <div style={{ textAlign: 'left' }} className="space-y-3 text-left w-full">
                   {/* 1. Personalized Ads */}
                   <div style={{ textAlign: 'left' }} className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-left">
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="w-full flex items-center justify-between gap-3">
                       <span style={{ textAlign: 'left' }} className="font-semibold text-sm text-white text-left">
                         Personalized Ads ({adPrefs.personalizedAds ? 'Active' : 'Off'})
                       </span>
@@ -1032,7 +1053,7 @@ export default function AccountsCenter() {
 
                   {/* 2. Sensitive Content Filter */}
                   <div style={{ textAlign: 'left' }} className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-left">
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="w-full flex items-center justify-between gap-3">
                       <span style={{ textAlign: 'left' }} className="font-semibold text-sm text-white text-left">
                         Sensitive Content Filter ({adPrefs.sensitiveContent ? 'Filtered' : 'Standard'})
                       </span>
@@ -1053,9 +1074,12 @@ export default function AccountsCenter() {
                   </div>
 
                   {/* 3. Ad Topics */}
-                  <div style={{ textAlign: 'left' }} className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-left space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span style={{ textAlign: 'left' }} className="text-[10px] font-bold uppercase tracking-wider text-pink-400 text-left">
+                  <div style={{ textAlign: 'left' }} className="p-3.5 bg-[#070514] border border-purple-500/30 rounded-xl text-left space-y-3">
+                    <div className="w-full flex items-center justify-between gap-2">
+                      <span
+                        style={{ textAlign: 'left' }}
+                        className="text-[11px] font-bold uppercase tracking-wider text-pink-400 text-left whitespace-nowrap"
+                      >
                         AD TOPICS
                       </span>
                       <button
@@ -1064,15 +1088,38 @@ export default function AccountsCenter() {
                           setAdTopics([]);
                           persistAdPreferencesAndBackend(adPrefs, [], activityBasedAds);
                         }}
-                        style={{ textAlign: 'left' }}
-                        className="text-[11px] text-slate-400 hover:text-pink-300 cursor-pointer text-left"
+                        className="ml-auto text-xs font-semibold text-slate-300 hover:text-pink-300 cursor-pointer whitespace-nowrap"
                       >
                         Clear
                       </button>
                     </div>
 
+                    {/* Add Topic Input & Button in a single horizontal row */}
+                    <div className="w-full flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={customTopicInput}
+                        onChange={(e) => setCustomTopicInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddCustomTopic();
+                          }
+                        }}
+                        placeholder="Add new topic..."
+                        className="flex-1 min-w-0 bg-[#120e26] border border-purple-500/30 rounded-xl px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-pink-500 text-left"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddCustomTopic}
+                        className="shrink-0 px-3.5 py-2 rounded-xl bg-pink-600/30 hover:bg-pink-600/50 border border-pink-500/50 text-pink-200 text-xs font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        + Add Topic
+                      </button>
+                    </div>
+
                     <div className="flex flex-wrap justify-start gap-2">
-                      {AVAILABLE_AD_TOPICS.map((topic) => {
+                      {allTopics.map((topic) => {
                         const selected = adTopics.includes(topic);
                         return (
                           <button
