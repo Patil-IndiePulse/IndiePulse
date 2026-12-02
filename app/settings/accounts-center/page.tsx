@@ -9,6 +9,7 @@ const ACCOUNT_STORAGE_KEYS = {
   CONNECTED_EXPERIENCES: 'indiePulse_connected_experiences_v1',
   PERMISSIONS_DATA: 'indiePulse_permissions_v1',
   AD_PREFERENCES: 'indiePulse_ad_preferences_v1',
+  LINKED_ACCOUNTS: 'indiePulse_linked_accounts_v1',
   CAMERA_ENABLED: 'indiePulse_camera_enabled',
   LOCATION_ENABLED: 'indiePulse_location_enabled',
   NOTIFICATIONS_ENABLED: 'indiePulse_notifications_enabled',
@@ -25,6 +26,14 @@ const AVAILABLE_AD_TOPICS = [
   'Tech & Coding',
   'E-Sports & Tournaments',
 ];
+
+interface LinkedAccountItem {
+  id: number;
+  name: string;
+  email: string;
+  type: string;
+  active: boolean;
+}
 
 export default function AccountsCenter() {
   const [activeSection, setActiveSection] = useState<string | null>(null);
@@ -55,7 +64,17 @@ export default function AccountsCenter() {
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTriggeredRef = useRef<boolean>(false);
   const [adSyncStatus, setAdSyncStatus] = useState<'idle' | 'saving' | 'synced'>('synced');
-  const [accountsList, setAccountsList] = useState([{ id: 1, name: 'IndiePulse Main Account', type: 'Primary' }]);
+  const [accountsList, setAccountsList] = useState<LinkedAccountItem[]>([
+    {
+      id: 1,
+      name: 'IndiePulse Main Account',
+      email: 'creator@indiepulse.com',
+      type: 'Primary',
+      active: true,
+    },
+  ]);
+  const [newAccountForm, setNewAccountForm] = useState({ name: '', email: '', type: 'Secondary' });
+  const [showAddAccountForm, setShowAddAccountForm] = useState(false);
 
   const [message, setMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -69,6 +88,8 @@ export default function AccountsCenter() {
         setActiveSection('permissions');
       } else if (params.get('section') === 'ads') {
         setActiveSection('ads');
+      } else if (params.get('section') === 'accounts') {
+        setActiveSection('accounts');
       }
     } catch {
       // Ignore URL query parse issues safely
@@ -84,11 +105,16 @@ export default function AccountsCenter() {
         localStorage.getItem(ACCOUNT_STORAGE_KEYS.USER_NAME);
       const fallbackBio = localStorage.getItem(ACCOUNT_STORAGE_KEYS.BIO);
 
+      let resolvedName = fallbackName || 'Indie Creator';
+      let resolvedEmail = 'creator@indiepulse.com';
+
       if (savedCenter) {
         const parsed = JSON.parse(savedCenter);
+        resolvedName = (typeof parsed?.name === 'string' && parsed.name.trim()) || fallbackName || 'Indie Creator';
+        resolvedEmail = (typeof parsed?.email === 'string' && parsed.email.trim()) || 'creator@indiepulse.com';
         setProfileData({
-          name: (typeof parsed?.name === 'string' && parsed.name.trim()) || fallbackName || 'Indie Creator',
-          email: (typeof parsed?.email === 'string' && parsed.email.trim()) || 'creator@indiepulse.com',
+          name: resolvedName,
+          email: resolvedEmail,
           bio: (typeof parsed?.bio === 'string' && parsed.bio.trim()) || fallbackBio || 'Passionate developer',
         });
       } else if (fallbackName || fallbackBio) {
@@ -97,6 +123,31 @@ export default function AccountsCenter() {
           name: fallbackName && fallbackName.trim() ? fallbackName.trim() : prev.name,
           bio: fallbackBio && fallbackBio.trim() ? fallbackBio.trim() : prev.bio,
         }));
+      }
+
+      const savedLinkedAccounts = localStorage.getItem(ACCOUNT_STORAGE_KEYS.LINKED_ACCOUNTS);
+      if (savedLinkedAccounts) {
+        const parsedAccounts = JSON.parse(savedLinkedAccounts);
+        if (Array.isArray(parsedAccounts) && parsedAccounts.length > 0) {
+          const normalizedAccounts: LinkedAccountItem[] = parsedAccounts.map((acc: any, idx: number) => ({
+            id: typeof acc?.id === 'number' ? acc.id : idx + 1,
+            name: typeof acc?.name === 'string' && acc.name.trim() ? acc.name : `Account ${idx + 1}`,
+            email: typeof acc?.email === 'string' && acc.email.trim() ? acc.email : resolvedEmail,
+            type: typeof acc?.type === 'string' && acc.type.trim() ? acc.type : idx === 0 ? 'Primary' : 'Secondary',
+            active: typeof acc?.active === 'boolean' ? acc.active : idx === 0,
+          }));
+          setAccountsList(normalizedAccounts);
+        }
+      } else {
+        setAccountsList([
+          {
+            id: 1,
+            name: resolvedName,
+            email: resolvedEmail,
+            type: 'Primary',
+            active: true,
+          },
+        ]);
       }
 
       const savedSecurity = localStorage.getItem(ACCOUNT_STORAGE_KEYS.SECURITY_META);
@@ -213,6 +264,15 @@ export default function AccountsCenter() {
       localStorage.setItem(ACCOUNT_STORAGE_KEYS.PROFILE_NAME, cleanName);
       localStorage.setItem(ACCOUNT_STORAGE_KEYS.USER_NAME, cleanName);
       localStorage.setItem(ACCOUNT_STORAGE_KEYS.BIO, cleanBio);
+
+      setAccountsList((prev) => {
+        const updated = prev.map((acc) =>
+          acc.active ? { ...acc, name: cleanName, email: cleanEmail } : acc
+        );
+        localStorage.setItem(ACCOUNT_STORAGE_KEYS.LINKED_ACCOUNTS, JSON.stringify(updated));
+        return updated;
+      });
+
       window.dispatchEvent(new Event('storage'));
     } catch (err) {
       console.error('Failed to persist profile details:', err);
@@ -227,6 +287,111 @@ export default function AccountsCenter() {
     } catch {
       // Safe fallback when backend endpoint is offline
     }
+  };
+
+  const persistAccountsAndBackend = async (nextAccounts: LinkedAccountItem[]) => {
+    try {
+      localStorage.setItem(ACCOUNT_STORAGE_KEYS.LINKED_ACCOUNTS, JSON.stringify(nextAccounts));
+      const activeAcc = nextAccounts.find((a) => a.active) || nextAccounts[0];
+      if (activeAcc) {
+        const nextProfile = {
+          ...profileData,
+          name: activeAcc.name,
+          email: activeAcc.email,
+        };
+        setProfileData(nextProfile);
+        localStorage.setItem(
+          ACCOUNT_STORAGE_KEYS.CENTER_DATA,
+          JSON.stringify({ ...nextProfile, updatedAt: new Date().toISOString() })
+        );
+        localStorage.setItem(ACCOUNT_STORAGE_KEYS.NAME, activeAcc.name);
+        localStorage.setItem(ACCOUNT_STORAGE_KEYS.PROFILE_NAME, activeAcc.name);
+        localStorage.setItem(ACCOUNT_STORAGE_KEYS.USER_NAME, activeAcc.name);
+      }
+      window.dispatchEvent(new Event('storage'));
+    } catch (err) {
+      console.error('Failed to persist linked accounts:', err);
+    }
+
+    try {
+      await fetch('/api/account/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accounts: nextAccounts,
+          updatedAt: new Date().toISOString(),
+        }),
+      });
+    } catch {
+      // Safe fallback when backend endpoint is offline
+    }
+  };
+
+  const handleAddLinkedAccount = (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    const cleanName = newAccountForm.name.trim();
+    const cleanEmail = newAccountForm.email.trim();
+    if (!cleanName || !cleanEmail) {
+      setErrorMsg('Please enter both account name and email address.');
+      return;
+    }
+    const alreadyExists = accountsList.some(
+      (acc) => acc.email.toLowerCase() === cleanEmail.toLowerCase()
+    );
+    if (alreadyExists) {
+      setErrorMsg('This email address is already linked.');
+      return;
+    }
+
+    const nextAccounts: LinkedAccountItem[] = [
+      ...accountsList,
+      {
+        id: Date.now(),
+        name: cleanName,
+        email: cleanEmail,
+        type: newAccountForm.type || 'Secondary',
+        active: false,
+      },
+    ];
+    setAccountsList(nextAccounts);
+    setNewAccountForm({ name: '', email: '', type: 'Secondary' });
+    setShowAddAccountForm(false);
+    persistAccountsAndBackend(nextAccounts);
+    setMessage(`${cleanName} linked to your IndiePulse Account!`);
+    setTimeout(() => setMessage(''), 3000);
+  };
+
+  const handleSwitchAccount = (accountId: number) => {
+    setErrorMsg('');
+    const nextAccounts = accountsList.map((acc) => ({
+      ...acc,
+      active: acc.id === accountId,
+    }));
+    setAccountsList(nextAccounts);
+    persistAccountsAndBackend(nextAccounts);
+    const switched = nextAccounts.find((a) => a.id === accountId);
+    if (switched) {
+      setMessage(`Switched active account to ${switched.name}!`);
+      setTimeout(() => setMessage(''), 3000);
+    }
+  };
+
+  const handleRemoveAccount = (accountId: number) => {
+    setErrorMsg('');
+    const target = accountsList.find((acc) => acc.id === accountId);
+    if (!target || target.type === 'Primary') {
+      setErrorMsg('Primary account cannot be removed.');
+      return;
+    }
+    let nextAccounts = accountsList.filter((acc) => acc.id !== accountId);
+    if (target.active && nextAccounts.length > 0) {
+      nextAccounts = nextAccounts.map((acc, idx) => ({ ...acc, active: idx === 0 }));
+    }
+    setAccountsList(nextAccounts);
+    persistAccountsAndBackend(nextAccounts);
+    setMessage(`${target.name} removed from linked accounts.`);
+    setTimeout(() => setMessage(''), 3000);
   };
 
   const persistSecurityAndBackend = async (
@@ -786,7 +951,9 @@ export default function AccountsCenter() {
                     <p className="font-semibold text-sm text-white group-hover:text-pink-400 transition-colors text-left">
                       Manage accounts
                     </p>
-                    <p className="text-xs text-slate-400 mt-0.5 text-left">Add or remove connected accounts</p>
+                    <p className="text-xs text-slate-400 mt-0.5 text-left">
+                      {accountsList.length} {accountsList.length === 1 ? 'account' : 'accounts'} linked • Switch or add
+                    </p>
                   </div>
                 </div>
                 <span className="text-slate-400 group-hover:text-white transition-colors text-sm shrink-0 pl-2">›</span>
@@ -1295,40 +1462,128 @@ export default function AccountsCenter() {
 
             {activeSection === 'accounts' && (
               <div style={{ textAlign: 'left' }} className="text-left">
-                <h2 style={{ textAlign: 'left' }} className="text-lg font-bold mb-2 text-white text-left">
-                  Manage Accounts
-                </h2>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <h2 style={{ textAlign: 'left' }} className="text-lg font-bold text-white text-left">
+                    Manage Accounts
+                  </h2>
+                  <span className="text-[11px] font-semibold text-pink-300">
+                    {accountsList.length} Linked
+                  </span>
+                </div>
                 <p style={{ textAlign: 'left' }} className="text-slate-400 text-xs mb-4 text-left">
-                  Accounts linked to your main profile.
+                  Switch active accounts, link a new account with name &amp; email, or remove secondary accounts.
                 </p>
+
                 <div className="space-y-3 text-left">
                   {accountsList.map((acc) => (
                     <div
                       key={acc.id}
-                      className="flex items-center justify-between p-3 bg-[#070514] border border-purple-500/30 rounded-xl text-sm"
+                      className="flex items-center justify-between gap-2 p-3 bg-[#070514] border border-purple-500/30 rounded-xl text-sm"
                     >
-                      <div className="text-left">
-                        <p className="font-medium text-left">{acc.name}</p>
+                      <div className="text-left min-w-0">
+                        <p className="font-medium text-white text-left truncate">{acc.name}</p>
+                        <p className="text-[11px] text-slate-400 text-left truncate">{acc.email}</p>
                         <span className="text-xs text-pink-400 text-left">{acc.type}</span>
                       </div>
-                      <span className="text-xs bg-emerald-500/20 text-emerald-400 px-2 py-1 rounded">Active</span>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {acc.active ? (
+                          <span className="text-xs bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2.5 py-1 rounded-lg font-semibold">
+                            Active
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleSwitchAccount(acc.id)}
+                            className="text-xs bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 border border-purple-400/40 px-2.5 py-1 rounded-lg font-semibold cursor-pointer transition"
+                          >
+                            Switch
+                          </button>
+                        )}
+
+                        {acc.type !== 'Primary' && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveAccount(acc.id)}
+                            className="text-xs bg-rose-600/25 hover:bg-rose-600/45 text-rose-300 border border-rose-500/40 px-2.5 py-1 rounded-lg font-semibold cursor-pointer transition"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const newAcc = {
-                        id: accountsList.length + 1,
-                        name: `Sub Account ${accountsList.length + 1}`,
-                        type: 'Secondary',
-                      };
-                      setAccountsList([...accountsList, newAcc]);
-                      handleSave('New account added');
-                    }}
-                    className="w-full py-2.5 bg-[#070514] hover:bg-purple-950/40 border border-purple-500/30 rounded-xl font-semibold transition mt-2 cursor-pointer text-xs text-pink-400 text-center"
-                  >
-                    + Add Another Account
-                  </button>
+
+                  {showAddAccountForm ? (
+                    <form
+                      onSubmit={handleAddLinkedAccount}
+                      className="p-3.5 bg-[#070514] border border-pink-500/40 rounded-xl space-y-2.5 text-left"
+                    >
+                      <div>
+                        <label className="text-[11px] text-slate-300 block mb-1 font-semibold">
+                          Account Name
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="e.g. Bharat Creator Account"
+                          value={newAccountForm.name}
+                          onChange={(e) => setNewAccountForm({ ...newAccountForm, name: e.target.value })}
+                          className="w-full bg-[#120e26] border border-purple-500/35 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-pink-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-slate-300 block mb-1 font-semibold">
+                          Email Address
+                        </label>
+                        <input
+                          type="email"
+                          placeholder="e.g. creator2@indiepulse.com"
+                          value={newAccountForm.email}
+                          onChange={(e) => setNewAccountForm({ ...newAccountForm, email: e.target.value })}
+                          className="w-full bg-[#120e26] border border-purple-500/35 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-pink-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-slate-300 block mb-1 font-semibold">
+                          Account Type
+                        </label>
+                        <select
+                          value={newAccountForm.type}
+                          onChange={(e) => setNewAccountForm({ ...newAccountForm, type: e.target.value })}
+                          className="w-full bg-[#120e26] border border-purple-500/35 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-pink-500"
+                        >
+                          <option value="Secondary">Secondary</option>
+                          <option value="Creator">Creator</option>
+                        </select>
+                      </div>
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="submit"
+                          className="flex-1 py-2 bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 rounded-xl font-bold text-xs text-white cursor-pointer transition"
+                        >
+                          Link Account
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowAddAccountForm(false);
+                            setNewAccountForm({ name: '', email: '', type: 'Secondary' });
+                          }}
+                          className="px-3 py-2 bg-[#120e26] hover:bg-purple-950/50 border border-purple-500/30 rounded-xl font-semibold text-xs text-slate-300 cursor-pointer transition"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddAccountForm(true)}
+                      className="w-full py-2.5 bg-[#070514] hover:bg-purple-950/40 border border-purple-500/30 rounded-xl font-semibold transition mt-2 cursor-pointer text-xs text-pink-400 text-center"
+                    >
+                      + Add Another Account
+                    </button>
+                  )}
                 </div>
               </div>
             )}
