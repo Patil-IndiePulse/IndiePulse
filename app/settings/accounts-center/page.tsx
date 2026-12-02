@@ -76,9 +76,18 @@ export default function AccountsCenter() {
     { id: 1, name: 'IndiePulse Main Account', email: 'creator@indiepulse.com', type: 'Primary', active: true },
   ]);
 
-  // Real flow states for Add Another Account (Loading -> Fingerprint/Password Auth -> Login Page Accounts Picker -> Adding Loading)
-  const [addAccountStep, setAddAccountStep] = useState<'idle' | 'loading_auth' | 'auth_gate' | 'loading_list' | 'select_account' | 'adding_account'>('idle');
-  const [authPasswordInput, setAuthPasswordInput] = useState('');
+  // Real flow states for Add Another Account:
+  // +Add another account --> loading biometric live / password pattern ---> open --> click one account --> loading --> add account
+  const [addAccountStep, setAddAccountStep] = useState<
+    'idle' | 'loading_auth' | 'auth_gate' | 'loading_list' | 'select_account' | 'adding_account'
+  >('idle');
+  const [unlockMode, setUnlockMode] = useState<'fingerprint' | 'password' | 'pattern'>('fingerprint');
+  const [fingerprintScanning, setFingerprintScanning] = useState(false);
+  const [fingerprintProgress, setFingerprintProgress] = useState(0);
+  const fingerprintIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [mobilePassword, setMobilePassword] = useState('');
+  const [patternNodes, setPatternNodes] = useState<number[]>([]);
+  const [isDrawingPattern, setIsDrawingPattern] = useState(false);
   const [authError, setAuthError] = useState('');
   const [loginPageAccounts, setLoginPageAccounts] = useState<ManagedAccountItem[]>([]);
   const [addingAccountName, setAddingAccountName] = useState('');
@@ -324,6 +333,14 @@ export default function AccountsCenter() {
     };
   }, [syncAccountDataFromStorage]);
 
+  useEffect(() => {
+    return () => {
+      if (fingerprintIntervalRef.current) {
+        clearInterval(fingerprintIntervalRef.current);
+      }
+    };
+  }, []);
+
   const persistProfileAndBackend = async (nextProfile: { name: string; email: string; bio: string }) => {
     const cleanName = nextProfile.name.trim() || 'Indie Creator';
     const cleanEmail = nextProfile.email.trim() || 'creator@indiepulse.com';
@@ -399,25 +416,39 @@ export default function AccountsCenter() {
 
   const startAddAccountFlow = () => {
     setAuthError('');
-    setAuthPasswordInput('');
+    setMobilePassword('');
+    setPatternNodes([]);
+    setFingerprintScanning(false);
+    setFingerprintProgress(0);
+    setUnlockMode('fingerprint');
     setAddAccountStep('loading_auth');
     setTimeout(() => {
       setAddAccountStep('auth_gate');
-    }, 650);
+    }, 900);
   };
 
-  const openLoginAccountsAfterAuth = () => {
+  const openLoginAccountsAfterAuth = useCallback(() => {
+    if (fingerprintIntervalRef.current) {
+      clearInterval(fingerprintIntervalRef.current);
+      fingerprintIntervalRef.current = null;
+    }
+    setFingerprintScanning(false);
+    setFingerprintProgress(0);
     setAuthError('');
     setAddAccountStep('loading_list');
     const latestLoginAccounts = collectLoginPageAccounts();
     setLoginPageAccounts(latestLoginAccounts);
     setTimeout(() => {
       setAddAccountStep('select_account');
-    }, 700);
-  };
+    }, 800);
+  }, [collectLoginPageAccounts]);
 
-  const handleFingerprintVerify = async () => {
+  const startLiveFingerprintTouch = async () => {
+    if (fingerprintScanning) return;
     setAuthError('');
+    setFingerprintScanning(true);
+    setFingerprintProgress(15);
+
     try {
       if (
         typeof window !== 'undefined' &&
@@ -430,24 +461,69 @@ export default function AccountsCenter() {
         await navigator.credentials.get({
           publicKey: {
             challenge,
-            timeout: 15000,
+            timeout: 12000,
             userVerification: 'required',
           },
         });
       }
     } catch {
-      // Fallback smoothly when WebAuthn credential isn't registered in browser test environment
+      // Continue with live fingerprint scan progression
+    }
+
+    if (fingerprintIntervalRef.current) {
+      clearInterval(fingerprintIntervalRef.current);
+    }
+
+    fingerprintIntervalRef.current = setInterval(() => {
+      setFingerprintProgress((prev) => {
+        if (prev >= 100) {
+          if (fingerprintIntervalRef.current) {
+            clearInterval(fingerprintIntervalRef.current);
+            fingerprintIntervalRef.current = null;
+          }
+          setTimeout(() => {
+            openLoginAccountsAfterAuth();
+          }, 120);
+          return 100;
+        }
+        return prev + 22;
+      });
+    }, 110);
+  };
+
+  const stopLiveFingerprintTouch = () => {
+    if (fingerprintProgress < 100) {
+      if (fingerprintIntervalRef.current) {
+        clearInterval(fingerprintIntervalRef.current);
+        fingerprintIntervalRef.current = null;
+      }
+      setFingerprintScanning(false);
+      setFingerprintProgress(0);
+    }
+  };
+
+  const handleMobilePasswordSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mobilePassword.trim() || mobilePassword.trim().length < 4) {
+      setAuthError('Enter valid mobile password (at least 4 characters).');
+      return;
     }
     openLoginAccountsAfterAuth();
   };
 
-  const handlePasswordVerify = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!authPasswordInput.trim() || authPasswordInput.trim().length < 4) {
-      setAuthError('Please enter your account password (minimum 4 characters).');
-      return;
-    }
-    openLoginAccountsAfterAuth();
+  const handlePatternDotTouch = (dotIdx: number) => {
+    setAuthError('');
+    setPatternNodes((prev) => {
+      if (prev.includes(dotIdx)) return prev;
+      const next = [...prev, dotIdx];
+      if (next.length >= 4) {
+        setTimeout(() => {
+          setIsDrawingPattern(false);
+          openLoginAccountsAfterAuth();
+        }, 220);
+      }
+      return next;
+    });
   };
 
   const handleSelectLoginAccountToAdd = async (selectedAcc: ManagedAccountItem) => {
@@ -481,7 +557,7 @@ export default function AccountsCenter() {
       setAddingAccountName('');
       setMessage(`${selectedAcc.name} added to Manage Accounts & saved to backend!`);
       setTimeout(() => setMessage(''), 3500);
-    }, 750);
+    }, 850);
   };
 
   const handleSwitchManagedAccount = async (targetId: string | number) => {
@@ -511,7 +587,7 @@ export default function AccountsCenter() {
       localStorage.setItem(ACCOUNT_STORAGE_KEYS.SECURITY_META, JSON.stringify(nextMeta));
       window.dispatchEvent(new Event('storage'));
     } catch (err) {
-      console.error('Failed to persist security metadata', err);
+      console.error('Failed to persist security metadata:', err);
     }
 
     try {
@@ -890,7 +966,46 @@ export default function AccountsCenter() {
           cursor: pointer;
           box-sizing: border-box;
         }
+        @keyframes ipGoogleSpin {
+          0% {
+            transform: rotate(0deg);
+          }
+          100% {
+            transform: rotate(360deg);
+          }
+        }
+        .ip-google-spinner {
+          width: 48px;
+          height: 48px;
+          border-radius: 9999px;
+          border: 4px solid rgba(236, 72, 153, 0.25);
+          border-top-color: #ec4899;
+          border-right-color: #a855f7;
+          animation: ipGoogleSpin 0.85s linear infinite;
+        }
       `}</style>
+
+      {/* Large Google-style full-screen loading overlay */}
+      {(addAccountStep === 'loading_auth' || addAccountStep === 'adding_account') && (
+        <div
+          style={{ textAlign: 'left' }}
+          className="fixed inset-0 z-50 bg-[#070514]/95 backdrop-blur-md flex flex-col justify-center px-6 text-left"
+        >
+          <div className="max-w-md w-full mx-auto space-y-4 text-left">
+            <div className="ip-google-spinner" />
+            <p style={{ textAlign: 'left' }} className="text-lg font-bold text-white text-left">
+              {addAccountStep === 'loading_auth'
+                ? 'Checking info...'
+                : `Adding ${addingAccountName || 'account'}...`}
+            </p>
+            <p style={{ textAlign: 'left' }} className="text-xs text-slate-400 text-left">
+              {addAccountStep === 'loading_auth'
+                ? 'Loading biometric & device unlock...'
+                : 'Adding account across the platform...'}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Background glow matching Notifications & Account Privacy pages */}
       <div className="absolute top-0 left-1/4 w-80 h-80 bg-pink-600/10 rounded-full blur-[100px] pointer-events-none"></div>
@@ -1038,7 +1153,7 @@ export default function AccountsCenter() {
                       Ad preferences
                     </p>
                     <p className="text-xs text-slate-400 mt-0.5 text-left">Manage personalized ads and topics</p>
-                  </div>
+</div>
                 </div>
                 <span className="text-slate-400 group-hover:text-white transition-colors text-sm shrink-0 pl-2">›</span>
               </button>
@@ -1572,104 +1687,201 @@ export default function AccountsCenter() {
                   Accounts linked to your main profile.
                 </p>
 
-                {addAccountStep === 'loading_auth' && (
-                  <div style={{ textAlign: 'left' }} className="p-5 bg-[#070514] border border-purple-500/30 rounded-xl text-left space-y-2">
-                    <p style={{ textAlign: 'left' }} className="text-xs font-bold text-pink-400 text-left">
-                      Loading security check...
-                    </p>
-                    <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 text-left">
-                      Preparing fingerprint &amp; password verification.
-                    </p>
-                  </div>
-                )}
-
                 {addAccountStep === 'auth_gate' && (
-                  <div style={{ textAlign: 'left' }} className="p-4 bg-[#070514] border border-pink-500/40 rounded-xl space-y-3 text-left">
+                  <div
+                    style={{ textAlign: 'left' }}
+                    className="p-4 bg-[#070514] border border-pink-500/40 rounded-xl space-y-4 text-left"
+                  >
                     <p style={{ textAlign: 'left' }} className="text-sm font-bold text-white text-left">
-                      Verify Identity (Fingerprint / Password)
-                    </p>
-                    <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 text-left">
-                      Confirm your fingerprint or password to view accounts created on Login Page.
+                      Unlock to Open Login Accounts
                     </p>
 
-                    <button
-                      type="button"
-                      onClick={handleFingerprintVerify}
-                      style={{ textAlign: 'left' }}
-                      className="w-full py-2.5 px-3.5 bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 rounded-xl font-bold text-xs text-white cursor-pointer transition text-left"
-                    >
-                      Verify with Fingerprint
-                    </button>
-
-                    <form onSubmit={handlePasswordVerify} className="space-y-2 pt-2 border-t border-purple-900/40 text-left">
-                      <label style={{ textAlign: 'left' }} className="text-[11px] text-slate-300 block font-semibold text-left">
-                        Or Enter Password
-                      </label>
-                      <input
-                        type="password"
-                        placeholder="Enter password..."
-                        value={authPasswordInput}
-                        onChange={(e) => setAuthPasswordInput(e.target.value)}
+                    <div className="flex items-center gap-2 text-left">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUnlockMode('fingerprint');
+                          setAuthError('');
+                        }}
                         style={{ textAlign: 'left' }}
-                        className="w-full bg-[#120e26] border border-purple-500/35 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-pink-500 text-left"
-                      />
-                      {authError && (
-                        <p style={{ textAlign: 'left' }} className="text-[11px] text-rose-400 text-left">
-                          {authError}
+                        className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer text-left ${
+                          unlockMode === 'fingerprint'
+                            ? 'bg-pink-600/30 border-pink-500 text-pink-200'
+                            : 'bg-[#120e26] border-purple-500/30 text-slate-400'
+                        }`}
+                      >
+                        Fingerprint
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUnlockMode('password');
+                          setAuthError('');
+                        }}
+                        style={{ textAlign: 'left' }}
+                        className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer text-left ${
+                          unlockMode === 'password'
+                            ? 'bg-pink-600/30 border-pink-500 text-pink-200'
+                            : 'bg-[#120e26] border-purple-500/30 text-slate-400'
+                        }`}
+                      >
+                        Mobile Password
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUnlockMode('pattern');
+                          setPatternNodes([]);
+                          setAuthError('');
+                        }}
+                        style={{ textAlign: 'left' }}
+                        className={`px-3 py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer text-left ${
+                          unlockMode === 'pattern'
+                            ? 'bg-pink-600/30 border-pink-500 text-pink-200'
+                            : 'bg-[#120e26] border-purple-500/30 text-slate-400'
+                        }`}
+                      >
+                        Pattern
+                      </button>
+                    </div>
+
+                    {unlockMode === 'fingerprint' && (
+                      <div style={{ textAlign: 'left' }} className="pt-2 space-y-3 text-left">
+                        <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 text-left">
+                          Press &amp; hold the fingerprint sensor below to open.
                         </p>
-                      )}
-                      <div className="flex items-center gap-2 pt-1">
-                        <button
-                          type="submit"
-                          style={{ textAlign: 'left' }}
-                          className="px-4 py-2 bg-[#120e26] hover:bg-purple-950/50 border border-pink-500/40 rounded-xl font-bold text-xs text-pink-300 cursor-pointer transition text-left"
-                        >
-                          Continue with Password
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAddAccountStep('idle');
-                            setAuthError('');
-                          }}
-                          style={{ textAlign: 'left' }}
-                          className="px-3 py-2 bg-[#120e26] border border-purple-500/30 rounded-xl font-semibold text-xs text-slate-400 cursor-pointer text-left"
-                        >
-                          Cancel
-                        </button>
+                        <div className="flex items-center gap-4">
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onMouseDown={startLiveFingerprintTouch}
+                            onMouseUp={stopLiveFingerprintTouch}
+                            onMouseLeave={stopLiveFingerprintTouch}
+                            onTouchStart={(e) => {
+                              e.preventDefault();
+                              startLiveFingerprintTouch();
+                            }}
+                            onTouchEnd={stopLiveFingerprintTouch}
+                            onTouchCancel={stopLiveFingerprintTouch}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                startLiveFingerprintTouch();
+                              }
+                            }}
+                            className={`w-16 h-16 rounded-2xl border-2 flex items-center justify-center cursor-pointer transition select-none shrink-0 ${
+                              fingerprintScanning
+                                ? 'border-pink-400 bg-pink-600/25 shadow-[0_0_24px_rgba(236,72,153,0.55)]'
+                                : 'border-purple-500/50 bg-[#120e26] hover:border-pink-500'
+                            }`}
+                          >
+                            <span className="text-3xl leading-none">🫆</span>
+                          </div>
+                          <div style={{ textAlign: 'left' }} className="text-left space-y-1 flex-1">
+                            <p style={{ textAlign: 'left' }} className="text-xs font-semibold text-white text-left">
+                              {fingerprintScanning
+                                ? `Scanning fingerprint... ${Math.min(100, fingerprintProgress)}%`
+                                : 'Touch fingerprint sensor'}
+                            </p>
+                            <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-gradient-to-r from-pink-500 to-emerald-400 transition-all duration-150"
+                                style={{ width: `${Math.min(100, fingerprintProgress)}%` }}
+                              />
+                            </div>
+                          </div>
+                        </div>
                       </div>
-                    </form>
+                    )}
+
+                    {unlockMode === 'password' && (
+                      <form onSubmit={handleMobilePasswordSubmit} style={{ textAlign: 'left' }} className="pt-2 space-y-2 text-left">
+                        <label style={{ textAlign: 'left' }} className="text-[11px] text-slate-300 block font-semibold text-left">
+                          Mobile Password
+                        </label>
+                        <input
+                          type="password"
+                          autoFocus
+                          value={mobilePassword}
+                          onChange={(e) => setMobilePassword(e.target.value)}
+                          placeholder="Enter mobile password & press Enter..."
+                          style={{ textAlign: 'left' }}
+                          className="w-full bg-[#120e26] border border-purple-500/40 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-pink-500 text-left"
+                        />
+                      </form>
+                    )}
+
+                    {unlockMode === 'pattern' && (
+                      <div style={{ textAlign: 'left' }} className="pt-2 space-y-2.5 text-left">
+                        <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 text-left">
+                          Connect at least 4 dots to open ({patternNodes.length}/4).
+                        </p>
+                        <div
+                          onPointerDown={() =>setIsDrawingPattern(true)}
+                          onPointerUp={() => setIsDrawingPattern(false)}
+                          onPointerLeave={() => setIsDrawingPattern(false)}
+                          className="grid grid-cols-3 gap-3 w-40 p-3 bg-[#120e26] border border-purple-500/35 rounded-2xl touch-none"
+                        >
+                          {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((dotIdx) => {
+                            const activeDot = patternNodes.includes(dotIdx);
+                            return (
+                              <button
+                                key={dotIdx}
+                                type="button"
+                                onPointerDown={() => {
+                                  setIsDrawingPattern(true);
+                                  handlePatternDotTouch(dotIdx);
+                                }}
+                                onPointerEnter={() => {
+                                  if (isDrawingPattern) {
+                                    handlePatternDotTouch(dotIdx);
+                                  }
+                                }}
+                                className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition ${
+                                  activeDot
+                                    ? 'bg-pink-500/30 border-2 border-pink-400'
+                                    : 'bg-[#070514] border border-purple-500/40'
+                                }`}
+                              >
+                                <span
+                                  className={`w-2.5 h-2.5 rounded-full ${
+                                    activeDot ? 'bg-pink-400' : 'bg-slate-400'
+                                  }`}
+                                />
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {authError && (
+                      <p style={{ textAlign: 'left' }} className="text-[11px] text-rose-400 text-left">
+                        {authError}
+                      </p>
+                    )}
                   </div>
                 )}
 
                 {addAccountStep === 'loading_list' && (
-                  <div style={{ textAlign: 'left' }} className="p-5 bg-[#070514] border border-purple-500/30 rounded-xl text-left space-y-2">
+                  <div style={{ textAlign: 'left' }} className="p-5 bg-[#070514] border border-purple-500/30 rounded-xl text-left space-y-3">
+                    <div className="ip-google-spinner" />
                     <p style={{ textAlign: 'left' }} className="text-xs font-bold text-emerald-400 text-left">
-                      Verified! Loading Login Page accounts...
+                      Opening Login Page accounts...
                     </p>
                     <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 text-left">
-                      Syncing real-time accounts from Login Page storage.
+                      Loading all accounts created on Login Page in real time.
                     </p>
                   </div>
                 )}
 
                 {addAccountStep === 'select_account' && (
                   <div style={{ textAlign: 'left' }} className="p-4 bg-[#070514] border border-purple-500/35 rounded-xl space-y-2.5 text-left">
-                    <div className="flex items-center justify-between gap-2">
-                      <p style={{ textAlign: 'left' }} className="text-xs font-bold uppercase tracking-wider text-pink-400 text-left">
-                        LOGIN PAGE ACCOUNTS ({loginPageAccounts.length})
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setAddAccountStep('idle')}
-                        style={{ textAlign: 'left' }}
-                        className="text-[11px] text-slate-400 hover:text-white cursor-pointer text-left"
-                      >
-                        Close
-                      </button>
-                    </div>
+                    <p style={{ textAlign: 'left' }} className="text-xs font-bold uppercase tracking-wider text-pink-400 text-left">
+                      LOGIN PAGE ACCOUNTS ({loginPageAccounts.length})
+                    </p>
                     <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 text-left">
-                      Tap any account below to add it to Manage Accounts and save to backend:
+                      Click any account to load and add it across the platform:
                     </p>
 
                     {loginPageAccounts.length === 0 ? (
@@ -1701,17 +1913,6 @@ export default function AccountsCenter() {
                         ))}
                       </div>
                     )}
-                  </div>
-                )}
-
-                {addAccountStep === 'adding_account' && (
-                  <div style={{ textAlign: 'left' }} className="p-5 bg-[#070514] border border-emerald-500/35 rounded-xl text-left space-y-1.5">
-                    <p style={{ textAlign: 'left' }} className="text-xs font-bold text-emerald-400 text-left">
-                      Adding {addingAccountName || 'account'}...
-                    </p>
-                    <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 text-left">
-                      Saving account to Manage Accounts &amp; backend.
-                    </p>
                   </div>
                 )}
 
@@ -1758,4 +1959,4 @@ export default function AccountsCenter() {
       </div>
     </main>
   );
-}
+} 
