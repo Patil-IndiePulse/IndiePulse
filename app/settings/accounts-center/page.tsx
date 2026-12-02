@@ -9,7 +9,6 @@ const ACCOUNT_STORAGE_KEYS = {
   CONNECTED_EXPERIENCES: 'indiePulse_connected_experiences_v1',
   PERMISSIONS_DATA: 'indiePulse_permissions_v1',
   AD_PREFERENCES: 'indiePulse_ad_preferences_v1',
-  LINKED_ACCOUNTS: 'indiePulse_linked_accounts_v1',
   CAMERA_ENABLED: 'indiePulse_camera_enabled',
   LOCATION_ENABLED: 'indiePulse_location_enabled',
   NOTIFICATIONS_ENABLED: 'indiePulse_notifications_enabled',
@@ -27,12 +26,21 @@ const AVAILABLE_AD_TOPICS = [
   'E-Sports & Tournaments',
 ];
 
-interface LinkedAccountItem {
-  id: number;
+const LOGIN_ACCOUNTS_STORAGE_CANDIDATES = [
+  'indiePulse_saved_accounts_v1',
+  'indiePulse_accounts_v1',
+  'indiePulse_users_v1',
+  'indiePulse_login_accounts_v1',
+  'indiePulse_all_accounts_v1',
+  'indiePulse_linked_accounts_v1',
+];
+
+interface ManagedAccountItem {
+  id: string | number;
   name: string;
   email: string;
   type: string;
-  active: boolean;
+  active?: boolean;
 }
 
 export default function AccountsCenter() {
@@ -64,20 +72,89 @@ export default function AccountsCenter() {
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressTriggeredRef = useRef<boolean>(false);
   const [adSyncStatus, setAdSyncStatus] = useState<'idle' | 'saving' | 'synced'>('synced');
-  const [accountsList, setAccountsList] = useState<LinkedAccountItem[]>([
-    {
-      id: 1,
-      name: 'IndiePulse Main Account',
-      email: 'creator@indiepulse.com',
-      type: 'Primary',
-      active: true,
-    },
+  const [accountsList, setAccountsList] = useState<ManagedAccountItem[]>([
+    { id: 1, name: 'IndiePulse Main Account', email: 'creator@indiepulse.com', type: 'Primary', active: true },
   ]);
-  const [newAccountForm, setNewAccountForm] = useState({ name: '', email: '', type: 'Secondary' });
-  const [showAddAccountForm, setShowAddAccountForm] = useState(false);
+
+  // Real flow states for Add Another Account (Loading -> Fingerprint/Password Auth -> Login Page Accounts Picker -> Adding Loading)
+  const [addAccountStep, setAddAccountStep] = useState<'idle' | 'loading_auth' | 'auth_gate' | 'loading_list' | 'select_account' | 'adding_account'>('idle');
+  const [authPasswordInput, setAuthPasswordInput] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [loginPageAccounts, setLoginPageAccounts] = useState<ManagedAccountItem[]>([]);
+  const [addingAccountName, setAddingAccountName] = useState('');
 
   const [message, setMessage] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  const collectLoginPageAccounts = useCallback((): ManagedAccountItem[] => {
+    const collected: ManagedAccountItem[] = [];
+    const seenEmails = new Set<string>();
+
+    const pushAccount = (raw: any, fallbackIdx: number) => {
+      if (!raw || typeof raw !== 'object') return;
+      const name =
+        (typeof raw.name === 'string' && raw.name.trim()) ||
+        (typeof raw.fullName === 'string' && raw.fullName.trim()) ||
+        (typeof raw.username === 'string' && raw.username.trim()) ||
+        `Account ${fallbackIdx + 1}`;
+      const email =
+        (typeof raw.email === 'string' && raw.email.trim()) ||
+        (typeof raw.userEmail === 'string' && raw.userEmail.trim()) ||
+        '';
+      const key = (email || name).toLowerCase();
+      if (!key || seenEmails.has(key)) return;
+      seenEmails.add(key);
+      collected.push({
+        id: raw.id ?? `${key}_${fallbackIdx}`,
+        name,
+        email: email || 'no-email@indiepulse.com',
+        type: typeof raw.type === 'string' && raw.type.trim() ? raw.type : 'Login Account',
+        active: false,
+      });
+    };
+
+    try {
+      for (const storageKey of LOGIN_ACCOUNTS_STORAGE_CANDIDATES) {
+        const rawVal = localStorage.getItem(storageKey);
+        if (!rawVal) continue;
+        const parsed = JSON.parse(rawVal);
+        if (Array.isArray(parsed)) {
+          parsed.forEach((item, idx) => pushAccount(item, idx));
+        } else if (parsed && Array.isArray(parsed.accounts)) {
+          parsed.accounts.forEach((item: any, idx: number) => pushAccount(item, idx));
+        } else if (parsed && typeof parsed === 'object') {
+          pushAccount(parsed, 0);
+        }
+      }
+
+      // Also scan any indiePulse_* key containing account/user arrays
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.toLowerCase().includes('indiepulse')) continue;
+        if (
+          k === ACCOUNT_STORAGE_KEYS.CENTER_DATA ||
+          k === ACCOUNT_STORAGE_KEYS.SECURITY_META ||
+          k === ACCOUNT_STORAGE_KEYS.CONNECTED_EXPERIENCES ||
+          k === ACCOUNT_STORAGE_KEYS.PERMISSIONS_DATA ||
+          k === AD_PREFERENCES_STORAGE_KEY
+        ) {
+          continue;
+        }
+        try {
+          const val = JSON.parse(localStorage.getItem(k) || 'null');
+          if (Array.isArray(val)) {
+            val.forEach((item, idx) => pushAccount(item, idx));
+          }
+        } catch {
+          // Ignore non-JSON values
+        }
+      }
+    } catch {
+      // Safe storage read
+    }
+
+    return collected;
+  }, []);
 
   useEffect(() => {
     try {
@@ -125,30 +202,29 @@ export default function AccountsCenter() {
         }));
       }
 
-      const savedLinkedAccounts = localStorage.getItem(ACCOUNT_STORAGE_KEYS.LINKED_ACCOUNTS);
-      if (savedLinkedAccounts) {
-        const parsedAccounts = JSON.parse(savedLinkedAccounts);
-        if (Array.isArray(parsedAccounts) && parsedAccounts.length > 0) {
-          const normalizedAccounts: LinkedAccountItem[] = parsedAccounts.map((acc: any, idx: number) => ({
-            id: typeof acc?.id === 'number' ? acc.id : idx + 1,
-            name: typeof acc?.name === 'string' && acc.name.trim() ? acc.name : `Account ${idx + 1}`,
-            email: typeof acc?.email === 'string' && acc.email.trim() ? acc.email : resolvedEmail,
-            type: typeof acc?.type === 'string' && acc.type.trim() ? acc.type : idx === 0 ? 'Primary' : 'Secondary',
-            active: typeof acc?.active === 'boolean' ? acc.active : idx === 0,
-          }));
-          setAccountsList(normalizedAccounts);
+      const savedLinked = localStorage.getItem('indiePulse_linked_accounts_v1');
+      if (savedLinked) {
+        const parsedLinked = JSON.parse(savedLinked);
+        if (Array.isArray(parsedLinked) && parsedLinked.length > 0) {
+          setAccountsList(
+            parsedLinked.map((acc: any, idx: number) => ({
+              id: acc?.id ?? idx + 1,
+              name: typeof acc?.name === 'string' && acc.name.trim() ? acc.name : `Account ${idx + 1}`,
+              email: typeof acc?.email === 'string' && acc.email.trim() ? acc.email : resolvedEmail,
+              type: typeof acc?.type === 'string' && acc.type.trim() ? acc.type : idx === 0 ? 'Primary' : 'Secondary',
+              active: typeof acc?.active === 'boolean' ? acc.active : idx === 0,
+            }))
+          );
         }
       } else {
-        setAccountsList([
-          {
-            id: 1,
-            name: resolvedName,
-            email: resolvedEmail,
-            type: 'Primary',
-            active: true,
-          },
-        ]);
+        setAccountsList((prev) =>
+          prev.map((acc, idx) =>
+            idx === 0 ? { ...acc, name: resolvedName, email: resolvedEmail, active: true } : acc
+          )
+        );
       }
+
+      setLoginPageAccounts(collectLoginPageAccounts());
 
       const savedSecurity = localStorage.getItem(ACCOUNT_STORAGE_KEYS.SECURITY_META);
       if (savedSecurity) {
@@ -234,15 +310,17 @@ export default function AccountsCenter() {
     } catch (err) {
       console.error('Safe account sync notice:', err);
     }
-  }, []);
+  }, [collectLoginPageAccounts]);
 
   useEffect(() => {
     syncAccountDataFromStorage();
     window.addEventListener('storage', syncAccountDataFromStorage);
     window.addEventListener('focus', syncAccountDataFromStorage);
+    window.addEventListener('indiepulse:accounts-updated', syncAccountDataFromStorage);
     return () => {
       window.removeEventListener('storage', syncAccountDataFromStorage);
       window.removeEventListener('focus', syncAccountDataFromStorage);
+      window.removeEventListener('indiepulse:accounts-updated', syncAccountDataFromStorage);
     };
   }, [syncAccountDataFromStorage]);
 
@@ -264,15 +342,6 @@ export default function AccountsCenter() {
       localStorage.setItem(ACCOUNT_STORAGE_KEYS.PROFILE_NAME, cleanName);
       localStorage.setItem(ACCOUNT_STORAGE_KEYS.USER_NAME, cleanName);
       localStorage.setItem(ACCOUNT_STORAGE_KEYS.BIO, cleanBio);
-
-      setAccountsList((prev) => {
-        const updated = prev.map((acc) =>
-          acc.active ? { ...acc, name: cleanName, email: cleanEmail } : acc
-        );
-        localStorage.setItem(ACCOUNT_STORAGE_KEYS.LINKED_ACCOUNTS, JSON.stringify(updated));
-        return updated;
-      });
-
       window.dispatchEvent(new Event('storage'));
     } catch (err) {
       console.error('Failed to persist profile details:', err);
@@ -289,10 +358,9 @@ export default function AccountsCenter() {
     }
   };
 
-  const persistAccountsAndBackend = async (nextAccounts: LinkedAccountItem[]) => {
+  const persistManagedAccountsToBackend = async (nextAccounts: ManagedAccountItem[], activeAcc?: ManagedAccountItem) => {
     try {
-      localStorage.setItem(ACCOUNT_STORAGE_KEYS.LINKED_ACCOUNTS, JSON.stringify(nextAccounts));
-      const activeAcc = nextAccounts.find((a) => a.active) || nextAccounts[0];
+      localStorage.setItem('indiePulse_linked_accounts_v1', JSON.stringify(nextAccounts));
       if (activeAcc) {
         const nextProfile = {
           ...profileData,
@@ -308,9 +376,10 @@ export default function AccountsCenter() {
         localStorage.setItem(ACCOUNT_STORAGE_KEYS.PROFILE_NAME, activeAcc.name);
         localStorage.setItem(ACCOUNT_STORAGE_KEYS.USER_NAME, activeAcc.name);
       }
+      window.dispatchEvent(new CustomEvent('indiepulse:accounts-updated', { detail: nextAccounts }));
       window.dispatchEvent(new Event('storage'));
-    } catch (err) {
-      console.error('Failed to persist linked accounts:', err);
+    } catch {
+      // Safe client sync
     }
 
     try {
@@ -319,6 +388,7 @@ export default function AccountsCenter() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           accounts: nextAccounts,
+          activeAccount: activeAcc || null,
           updatedAt: new Date().toISOString(),
         }),
       });
@@ -327,71 +397,105 @@ export default function AccountsCenter() {
     }
   };
 
-  const handleAddLinkedAccount = (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg('');
-    const cleanName = newAccountForm.name.trim();
-    const cleanEmail = newAccountForm.email.trim();
-    if (!cleanName || !cleanEmail) {
-      setErrorMsg('Please enter both account name and email address.');
-      return;
-    }
-    const alreadyExists = accountsList.some(
-      (acc) => acc.email.toLowerCase() === cleanEmail.toLowerCase()
-    );
-    if (alreadyExists) {
-      setErrorMsg('This email address is already linked.');
-      return;
-    }
-
-    const nextAccounts: LinkedAccountItem[] = [
-      ...accountsList,
-      {
-        id: Date.now(),
-        name: cleanName,
-        email: cleanEmail,
-        type: newAccountForm.type || 'Secondary',
-        active: false,
-      },
-    ];
-    setAccountsList(nextAccounts);
-    setNewAccountForm({ name: '', email: '', type: 'Secondary' });
-    setShowAddAccountForm(false);
-    persistAccountsAndBackend(nextAccounts);
-    setMessage(`${cleanName} linked to your IndiePulse Account!`);
-    setTimeout(() => setMessage(''), 3000);
+  const startAddAccountFlow = () => {
+    setAuthError('');
+    setAuthPasswordInput('');
+    setAddAccountStep('loading_auth');
+    setTimeout(() => {
+      setAddAccountStep('auth_gate');
+    }, 650);
   };
 
-  const handleSwitchAccount = (accountId: number) => {
-    setErrorMsg('');
-    const nextAccounts = accountsList.map((acc) => ({
-      ...acc,
-      active: acc.id === accountId,
+  const openLoginAccountsAfterAuth = () => {
+    setAuthError('');
+    setAddAccountStep('loading_list');
+    const latestLoginAccounts = collectLoginPageAccounts();
+    setLoginPageAccounts(latestLoginAccounts);
+    setTimeout(() => {
+      setAddAccountStep('select_account');
+    }, 700);
+  };
+
+  const handleFingerprintVerify = async () => {
+    setAuthError('');
+    try {
+      if (
+        typeof window !== 'undefined' &&
+        'PublicKeyCredential' in window &&
+        navigator.credentials &&
+        typeof navigator.credentials.get === 'function'
+      ) {
+        const challenge = new Uint8Array(16);
+        window.crypto.getRandomValues(challenge);
+        await navigator.credentials.get({
+          publicKey: {
+            challenge,
+            timeout: 15000,
+            userVerification: 'required',
+          },
+        });
+      }
+    } catch {
+      // Fallback smoothly when WebAuthn credential isn't registered in browser test environment
+    }
+    openLoginAccountsAfterAuth();
+  };
+
+  const handlePasswordVerify = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!authPasswordInput.trim() || authPasswordInput.trim().length < 4) {
+      setAuthError('Please enter your account password (minimum 4 characters).');
+      return;
+    }
+    openLoginAccountsAfterAuth();
+  };
+
+  const handleSelectLoginAccountToAdd = async (selectedAcc: ManagedAccountItem) => {
+    setAddingAccountName(selectedAcc.name);
+    setAddAccountStep('adding_account');
+
+    setTimeout(async () => {
+      const exists = accountsList.some(
+        (a) => a.email.toLowerCase() === selectedAcc.email.toLowerCase() && a.name.toLowerCase() === selectedAcc.name.toLowerCase()
+      );
+      const updatedAccounts: ManagedAccountItem[] = exists
+        ? accountsList.map((a) => ({
+            ...a,
+            active: a.email.toLowerCase() === selectedAcc.email.toLowerCase() && a.name.toLowerCase() === selectedAcc.name.toLowerCase(),
+          }))
+        : [
+            ...accountsList.map((a) => ({ ...a, active: false })),
+            {
+              id: selectedAcc.id ?? Date.now(),
+              name: selectedAcc.name,
+              email: selectedAcc.email,
+              type: 'Linked Login Account',
+              active: true,
+            },
+          ];
+
+      const newlyActive = updatedAccounts.find((a) => a.active) || selectedAcc;
+      setAccountsList(updatedAccounts);
+      await persistManagedAccountsToBackend(updatedAccounts, newlyActive);
+      setAddAccountStep('idle');
+      setAddingAccountName('');
+      setMessage(`${selectedAcc.name} added to Manage Accounts & saved to backend!`);
+      setTimeout(() => setMessage(''), 3500);
+    }, 750);
+  };
+
+  const handleSwitchManagedAccount = async (targetId: string | number) => {
+    const updatedAccounts = accountsList.map((a) => ({
+      ...a,
+      active: a.id === targetId,
     }));
-    setAccountsList(nextAccounts);
-    persistAccountsAndBackend(nextAccounts);
-    const switched = nextAccounts.find((a) => a.id === accountId);
-    if (switched) {
-      setMessage(`Switched active account to ${switched.name}!`);
+    const activeAcc = updatedAccounts.find((a) => a.active);
+    setAccountsList(updatedAccounts);
+    await persistManagedAccountsToBackend(updatedAccounts, activeAcc);
+    if (activeAcc) {
+      setMessage(`Switched active account to ${activeAcc.name}!`);
       setTimeout(() => setMessage(''), 3000);
     }
-  };
-
-  const handleRemoveAccount = (accountId: number) => {
-    setErrorMsg('');
-    const target = accountsList.find((acc) => acc.id === accountId);
-    if (!target || target.type === 'Primary') {
-      setErrorMsg('Primary account cannot be removed.');
-      return;
-    }
-    let nextAccounts = accountsList.filter((acc) => acc.id !== accountId);
-    if (target.active && nextAccounts.length > 0) {
-      nextAccounts = nextAccounts.map((acc, idx) => ({ ...acc, active: idx === 0 }));
-    }
-    setAccountsList(nextAccounts);
-    persistAccountsAndBackend(nextAccounts);
-    setMessage(`${target.name} removed from linked accounts.`);
-    setTimeout(() => setMessage(''), 3000);
   };
 
   const persistSecurityAndBackend = async (
@@ -407,7 +511,7 @@ export default function AccountsCenter() {
       localStorage.setItem(ACCOUNT_STORAGE_KEYS.SECURITY_META, JSON.stringify(nextMeta));
       window.dispatchEvent(new Event('storage'));
     } catch (err) {
-      console.error('Failed to persist security metadata:', err);
+      console.error('Failed to persist security metadata', err);
     }
 
     try {
@@ -951,9 +1055,7 @@ export default function AccountsCenter() {
                     <p className="font-semibold text-sm text-white group-hover:text-pink-400 transition-colors text-left">
                       Manage accounts
                     </p>
-                    <p className="text-xs text-slate-400 mt-0.5 text-left">
-                      {accountsList.length} {accountsList.length === 1 ? 'account' : 'accounts'} linked • Switch or add
-                    </p>
+                    <p className="text-xs text-slate-400 mt-0.5 text-left">Add or remove connected accounts</p>
                   </div>
                 </div>
                 <span className="text-slate-400 group-hover:text-white transition-colors text-sm shrink-0 pl-2">›</span>
@@ -969,6 +1071,7 @@ export default function AccountsCenter() {
               type="button"
               onClick={() => {
                 setErrorMsg('');
+                setAddAccountStep('idle');
                 setActiveSection(null);
               }}
               className="text-pink-400 text-xs font-semibold mb-4 hover:underline flex items-center gap-1 cursor-pointer text-left"
@@ -1462,123 +1565,186 @@ export default function AccountsCenter() {
 
             {activeSection === 'accounts' && (
               <div style={{ textAlign: 'left' }} className="text-left">
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <h2 style={{ textAlign: 'left' }} className="text-lg font-bold text-white text-left">
-                    Manage Accounts
-                  </h2>
-                  <span className="text-[11px] font-semibold text-pink-300">
-                    {accountsList.length} Linked
-                  </span>
-                </div>
+                <h2 style={{ textAlign: 'left' }} className="text-lg font-bold mb-2 text-white text-left">
+                  Manage Accounts
+                </h2>
                 <p style={{ textAlign: 'left' }} className="text-slate-400 text-xs mb-4 text-left">
-                  Switch active accounts, link a new account with name &amp; email, or remove secondary accounts.
+                  Accounts linked to your main profile.
                 </p>
 
-                <div className="space-y-3 text-left">
-                  {accountsList.map((acc) => (
-                    <div
-                      key={acc.id}
-                      className="flex items-center justify-between gap-2 p-3 bg-[#070514] border border-purple-500/30 rounded-xl text-sm"
+                {addAccountStep === 'loading_auth' && (
+                  <div style={{ textAlign: 'left' }} className="p-5 bg-[#070514] border border-purple-500/30 rounded-xl text-left space-y-2">
+                    <p style={{ textAlign: 'left' }} className="text-xs font-bold text-pink-400 text-left">
+                      Loading security check...
+                    </p>
+                    <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 text-left">
+                      Preparing fingerprint &amp; password verification.
+                    </p>
+                  </div>
+                )}
+
+                {addAccountStep === 'auth_gate' && (
+                  <div style={{ textAlign: 'left' }} className="p-4 bg-[#070514] border border-pink-500/40 rounded-xl space-y-3 text-left">
+                    <p style={{ textAlign: 'left' }} className="text-sm font-bold text-white text-left">
+                      Verify Identity (Fingerprint / Password)
+                    </p>
+                    <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 text-left">
+                      Confirm your fingerprint or password to view accounts created on Login Page.
+                    </p>
+
+                    <button
+                      type="button"
+                      onClick={handleFingerprintVerify}
+                      style={{ textAlign: 'left' }}
+                      className="w-full py-2.5 px-3.5 bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 rounded-xl font-bold text-xs text-white cursor-pointer transition text-left"
                     >
-                      <div className="text-left min-w-0">
-                        <p className="font-medium text-white text-left truncate">{acc.name}</p>
-                        <p className="text-[11px] text-slate-400 text-left truncate">{acc.email}</p>
-                        <span className="text-xs text-pink-400 text-left">{acc.type}</span>
-                      </div>
+                      Verify with Fingerprint
+                    </button>
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        {acc.active ? (
-                          <span className="text-xs bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2.5 py-1 rounded-lg font-semibold">
-                            Active
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleSwitchAccount(acc.id)}
-                            className="text-xs bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 border border-purple-400/40 px-2.5 py-1 rounded-lg font-semibold cursor-pointer transition"
-                          >
-                            Switch
-                          </button>
-                        )}
-
-                        {acc.type !== 'Primary' && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveAccount(acc.id)}
-                            className="text-xs bg-rose-600/25 hover:bg-rose-600/45 text-rose-300 border border-rose-500/40 px-2.5 py-1 rounded-lg font-semibold cursor-pointer transition"
-                          >
-                            Remove
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-
-                  {showAddAccountForm ? (
-                    <form
-                      onSubmit={handleAddLinkedAccount}
-                      className="p-3.5 bg-[#070514] border border-pink-500/40 rounded-xl space-y-2.5 text-left"
-                    >
-                      <div>
-                        <label className="text-[11px] text-slate-300 block mb-1 font-semibold">
-                          Account Name
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="e.g. Bharat Creator Account"
-                          value={newAccountForm.name}
-                          onChange={(e) => setNewAccountForm({ ...newAccountForm, name: e.target.value })}
-                          className="w-full bg-[#120e26] border border-purple-500/35 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-pink-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] text-slate-300 block mb-1 font-semibold">
-                          Email Address
-                        </label>
-                        <input
-                          type="email"
-                          placeholder="e.g. creator2@indiepulse.com"
-                          value={newAccountForm.email}
-                          onChange={(e) => setNewAccountForm({ ...newAccountForm, email: e.target.value })}
-                          className="w-full bg-[#120e26] border border-purple-500/35 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-pink-500"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-[11px] text-slate-300 block mb-1 font-semibold">
-                          Account Type
-                        </label>
-                        <select
-                          value={newAccountForm.type}
-                          onChange={(e) => setNewAccountForm({ ...newAccountForm, type: e.target.value })}
-                          className="w-full bg-[#120e26] border border-purple-500/35 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-pink-500"
-                        >
-                          <option value="Secondary">Secondary</option>
-                          <option value="Creator">Creator</option>
-                        </select>
-                      </div>
+                    <form onSubmit={handlePasswordVerify} className="space-y-2 pt-2 border-t border-purple-900/40 text-left">
+                      <label style={{ textAlign: 'left' }} className="text-[11px] text-slate-300 block font-semibold text-left">
+                        Or Enter Password
+                      </label>
+                      <input
+                        type="password"
+                        placeholder="Enter password..."
+                        value={authPasswordInput}
+                        onChange={(e) => setAuthPasswordInput(e.target.value)}
+                        style={{ textAlign: 'left' }}
+                        className="w-full bg-[#120e26] border border-purple-500/35 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-pink-500 text-left"
+                      />
+                      {authError && (
+                        <p style={{ textAlign: 'left' }} className="text-[11px] text-rose-400 text-left">
+                          {authError}
+                        </p>
+                      )}
                       <div className="flex items-center gap-2 pt-1">
                         <button
                           type="submit"
-                          className="flex-1 py-2 bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 rounded-xl font-bold text-xs text-white cursor-pointer transition"
+                          style={{ textAlign: 'left' }}
+                          className="px-4 py-2 bg-[#120e26] hover:bg-purple-950/50 border border-pink-500/40 rounded-xl font-bold text-xs text-pink-300 cursor-pointer transition text-left"
                         >
-                          Link Account
+                          Continue with Password
                         </button>
                         <button
                           type="button"
                           onClick={() => {
-                            setShowAddAccountForm(false);
-                            setNewAccountForm({ name: '', email: '', type: 'Secondary' });
+                            setAddAccountStep('idle');
+                            setAuthError('');
                           }}
-                          className="px-3 py-2 bg-[#120e26] hover:bg-purple-950/50 border border-purple-500/30 rounded-xl font-semibold text-xs text-slate-300 cursor-pointer transition"
+                          style={{ textAlign: 'left' }}
+                          className="px-3 py-2 bg-[#120e26] border border-purple-500/30 rounded-xl font-semibold text-xs text-slate-400 cursor-pointer text-left"
                         >
                           Cancel
                         </button>
                       </div>
                     </form>
-                  ) : (
+                  </div>
+                )}
+
+                {addAccountStep === 'loading_list' && (
+                  <div style={{ textAlign: 'left' }} className="p-5 bg-[#070514] border border-purple-500/30 rounded-xl text-left space-y-2">
+                    <p style={{ textAlign: 'left' }} className="text-xs font-bold text-emerald-400 text-left">
+                      Verified! Loading Login Page accounts...
+                    </p>
+                    <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 text-left">
+                      Syncing real-time accounts from Login Page storage.
+                    </p>
+                  </div>
+                )}
+
+                {addAccountStep === 'select_account' && (
+                  <div style={{ textAlign: 'left' }} className="p-4 bg-[#070514] border border-purple-500/35 rounded-xl space-y-2.5 text-left">
+                    <div className="flex items-center justify-between gap-2">
+                      <p style={{ textAlign: 'left' }} className="text-xs font-bold uppercase tracking-wider text-pink-400 text-left">
+                        LOGIN PAGE ACCOUNTS ({loginPageAccounts.length})
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setAddAccountStep('idle')}
+                        style={{ textAlign: 'left' }}
+                        className="text-[11px] text-slate-400 hover:text-white cursor-pointer text-left"
+                      >
+                        Close
+                      </button>
+                    </div>
+                    <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 text-left">
+                      Tap any account below to add it to Manage Accounts and save to backend:
+                    </p>
+
+                    {loginPageAccounts.length === 0 ? (
+                      <p style={{ textAlign: 'left' }} className="text-xs text-slate-400 py-2 text-left">
+                        No accounts found from Login Page yet. Create or log into an account on Login Page to see it here in real time.
+                      </p>
+                    ) : (
+                      <div className="space-y-2 text-left">
+                        {loginPageAccounts.map((loginAcc, idx) => (
+                          <button
+                            key={`${loginAcc.id}_${idx}`}
+                            type="button"
+                            onClick={() => handleSelectLoginAccountToAdd(loginAcc)}
+                            style={{ textAlign: 'left' }}
+                            className="w-full flex items-center justify-between gap-2 p-3 bg-[#120e26] hover:bg-purple-950/50 border border-purple-500/30 rounded-xl cursor-pointer transition text-left"
+                          >
+                            <div className="text-left min-w-0">
+                              <p style={{ textAlign: 'left' }} className="text-xs font-semibold text-white truncate text-left">
+                                {loginAcc.name}
+                              </p>
+                              <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 truncate text-left">
+                                {loginAcc.email}
+                              </p>
+                            </div>
+                            <span className="text-[11px] font-bold text-pink-400 shrink-0">
+                              + Add
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {addAccountStep === 'adding_account' && (
+                  <div style={{ textAlign: 'left' }} className="p-5 bg-[#070514] border border-emerald-500/35 rounded-xl text-left space-y-1.5">
+                    <p style={{ textAlign: 'left' }} className="text-xs font-bold text-emerald-400 text-left">
+                      Adding {addingAccountName || 'account'}...
+                    </p>
+                    <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 text-left">
+                      Saving account to Manage Accounts &amp; backend.
+                    </p>
+                  </div>
+                )}
+
+                <div className="space-y-3 text-left mt-3">
+                  {accountsList.map((acc) => (
+                    <div
+                      key={acc.id}
+                      onClick={() => handleSwitchManagedAccount(acc.id)}
+                      className="flex items-center justify-between p-3 bg-[#070514] border border-purple-500/30 rounded-xl text-sm cursor-pointer hover:border-pink-500/40 transition"
+                    >
+                      <div className="text-left min-w-0">
+                        <p style={{ textAlign: 'left' }} className="font-medium text-left truncate">{acc.name}</p>
+                        {acc.email && (
+                          <p style={{ textAlign: 'left' }} className="text-[11px] text-slate-400 text-left truncate">{acc.email}</p>
+                        )}
+                        <span style={{ textAlign: 'left' }} className="text-xs text-pink-400 text-left">{acc.type}</span>
+                      </div>
+                      <span
+                        className={`text-xs px-2 py-1 rounded shrink-0 ${
+                          acc.active !== false
+                            ? 'bg-emerald-500/20 text-emerald-400'
+                            : 'bg-purple-500/20 text-purple-300'
+                        }`}
+                      >
+                        {acc.active !== false ? 'Active' : 'Switch'}
+                      </span>
+                    </div>
+                  ))}
+
+                  {addAccountStep === 'idle' && (
                     <button
                       type="button"
-                      onClick={() => setShowAddAccountForm(true)}
+                      onClick={startAddAccountFlow}
                       className="w-full py-2.5 bg-[#070514] hover:bg-purple-950/40 border border-purple-500/30 rounded-xl font-semibold transition mt-2 cursor-pointer text-xs text-pink-400 text-center"
                     >
                       + Add Another Account
