@@ -300,10 +300,10 @@ export default function YourActivityPage() {
     switch (selectedView) {
       case 'likes':
         return (
-          <div className="text-left space-y-4">
-            <div className="flex flex-col gap-2 text-left">
-              <h2 className="text-xl font-bold text-white text-left">Game Likes & Favorites</h2>
-              <div className="flex items-center gap-4 text-xs text-slate-300 text-left">
+          <div className="text-left space-y-4 w-full">
+            <div className="flex flex-col gap-2 text-left w-full">
+              <h2 className="text-xl font-bold text-white text-left w-full">Game Likes & Favorites</h2>
+              <div className="flex items-center gap-4 text-xs text-slate-300 text-left w-full">
                 <span className="text-left">
                   Liked: <strong className="text-pink-400">{totalLikedCount}</strong>
                 </span>
@@ -314,13 +314,13 @@ export default function YourActivityPage() {
             </div>
 
             {liveStatusMessage && (
-              <div className="px-3 py-2 rounded-xl bg-pink-500/15 border border-pink-500/40 text-xs font-semibold text-pink-200 text-left">
+              <div className="px-3 py-2 rounded-xl bg-pink-500/15 border border-pink-500/40 text-xs font-semibold text-pink-200 text-left w-full">
                 {liveStatusMessage}
               </div>
             )}
 
             {/* Search Input */}
-            <div className="text-left">
+            <div className="text-left w-full">
               <input
                 type="text"
                 value={likesSearchQuery}
@@ -330,13 +330,12 @@ export default function YourActivityPage() {
               />
             </div>
 
-            {/* Filter Tabs (Single clean row on both mobile & laptop) */}
-            <div className="flex items-center gap-2 overflow-x-auto text-left">
+            {/* Filter Tabs (Locked in 1 single horizontal row across mobile & laptop) */}
+            <div className="grid grid-cols-3 gap-1.5 w-full text-left">
               <button
                 type="button"
                 onClick={() => setLikesFilter('all')}
-                style={{ width: 'fit-content', flex: '0 0 auto' }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap text-left ${
+                className={`w-full px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold border transition cursor-pointer whitespace-nowrap text-center ${
                   likesFilter === 'all'
                     ? 'bg-pink-600/30 border-pink-500 text-pink-200'
                     : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white'
@@ -347,8 +346,7 @@ export default function YourActivityPage() {
               <button
                 type="button"
                 onClick={() => setLikesFilter('liked')}
-                style={{ width: 'fit-content', flex: '0 0 auto' }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap text-left ${
+                className={`w-full px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold border transition cursor-pointer whitespace-nowrap text-center ${
                   likesFilter === 'liked'
                     ? 'bg-pink-600/30 border-pink-500 text-pink-200'
                     : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white'
@@ -359,8 +357,7 @@ export default function YourActivityPage() {
               <button
                 type="button"
                 onClick={() => setLikesFilter('favorites')}
-                style={{ width: 'fit-content', flex: '0 0 auto' }}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap text-left ${
+                className={`w-full px-2 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold border transition cursor-pointer whitespace-nowrap text-center ${
                   likesFilter === 'favorites'
                     ? 'bg-pink-600/30 border-pink-500 text-pink-200'
                     : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white'
@@ -371,7 +368,7 @@ export default function YourActivityPage() {
             </div>
 
             {filteredGames.length === 0 ? (
-              <div className="p-5 bg-slate-800/80 rounded-xl border border-slate-700/50 space-y-2 text-left">
+              <div className="p-5 bg-slate-800/80 rounded-xl border border-slate-700/50 space-y-2 text-left w-full">
                 <div className="text-sm font-bold text-white text-left">
                   No liked or favorited games yet — Explore Games
                 </div>
@@ -381,21 +378,20 @@ export default function YourActivityPage() {
                 <div className="pt-1 text-left">
                   <Link
                     href="/games"
-                    style={{ width: 'fit-content', flex: '0 0 auto' }}
-                    className="inline-flex items-center px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-pink-600 to-purple-600 text-white text-xs font-bold text-left"
+                    className="inline-flex items-center px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-pink-600 to-purple-600 text-white text-xs font-bold text-left whitespace-nowrap shrink-0"
                   >
                     Explore Games
                   </Link>
                 </div>
               </div>
             ) : (
-              <div className="space-y-3 text-left">
+              <div className="space-y-3 text-left w-full">
                 {filteredGames.map((game) => (
                   <div
                     key={game.id}
-                    className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 space-y-3 text-left"
+                    className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 space-y-3 text-left w-full"
                   >
-                    <div className="space-y-1 text-left">
+                    <div className="space-y-1 text-left w-full">
                       <div className="text-sm font-bold text-white text-left">{game.title}</div>
                       <div className="text-xs text-slate-300 text-left">
                         {game.genre} • {game.developer}
@@ -403,11 +399,11 @@ export default function YourActivityPage() {
                       <div className="text-xs text-pink-400 text-left">{game.timestamp}</div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 pt-1 text-left">
+                    {/* Single-line locked action row on mobile & laptop */}
+                    <div className="flex flex-row items-center gap-1.5 overflow-x-auto pt-1 w-full text-left">
                       <Link
                         href={game.playUrl}
-                        style={{ width: 'fit-content', flex: '0 0 auto' }}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-300 text-xs font-bold transition shrink-0 whitespace-nowrap text-left"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-300 text-[11px] sm:text-xs font-bold transition shrink-0 whitespace-nowrap w-auto"
                       >
                         <span>▶</span>
                         <span>Play Now</span>
@@ -416,8 +412,7 @@ export default function YourActivityPage() {
                       <button
                         type="button"
                         onClick={() => handleToggleLike(game.id)}
-                        style={{ width: 'fit-content', flex: '0 0 auto' }}
-                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap text-left ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap w-auto ${
                           game.liked
                             ? 'bg-pink-600/25 border-pink-500/60 text-pink-200'
                             : 'bg-slate-900/70 border-slate-700 text-slate-300'
@@ -430,8 +425,7 @@ export default function YourActivityPage() {
                       <button
                         type="button"
                         onClick={() => handleToggleFavorite(game.id)}
-                        style={{ width: 'fit-content', flex: '0 0 auto' }}
-                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap text-left ${
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-[11px] sm:text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap w-auto ${
                           game.favorite
                             ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
                             : 'bg-slate-900/70 border-slate-700 text-slate-300'
@@ -444,8 +438,7 @@ export default function YourActivityPage() {
                       <button
                         type="button"
                         onClick={() => handleRemoveGameActivity(game.id)}
-                        style={{ width: 'fit-content', flex: '0 0 auto' }}
-                        className="inline-flex items-center px-3 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-300 text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap text-left"
+                        className="inline-flex items-center px-2.5 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-300 text-[11px] sm:text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap w-auto"
                       >
                         Remove
                       </button>
@@ -458,11 +451,11 @@ export default function YourActivityPage() {
         );
       case 'reviews':
         return (
-          <div className="text-left">
-            <h2 className="text-xl font-bold text-white mb-4 text-left">Reviews & Ratings</h2>
-            <div className="space-y-3 text-left">
-              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left">
-                <div className="flex justify-between items-center mb-1 text-left">
+          <div className="text-left w-full">
+            <h2 className="text-xl font-bold text-white mb-4 text-left w-full">Reviews & Ratings</h2>
+            <div className="space-y-3 text-left w-full">
+              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left w-full">
+                <div className="flex justify-between items-center mb-1 text-left w-full">
                   <span className="text-sm font-bold text-white text-left">Quantum Runner 3D</span>
                   <span className="text-xs">⭐️⭐️⭐️⭐️⭐️</span>
                 </div>
@@ -473,10 +466,10 @@ export default function YourActivityPage() {
         );
       case 'comments':
         return (
-          <div className="text-left">
-            <h2 className="text-xl font-bold text-white mb-4 text-left">Comments & DevLogs</h2>
-            <div className="space-y-3 text-left">
-              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left">
+          <div className="text-left w-full">
+            <h2 className="text-xl font-bold text-white mb-4 text-left w-full">Comments & DevLogs</h2>
+            <div className="space-y-3 text-left w-full">
+              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left w-full">
                 <div className="text-xs text-slate-400 mb-1 text-left">On DevLog #4</div>
                 <p className="text-xs text-slate-200 text-left">"Amazing lighting effects! Can't wait for the full release."</p>
               </div>
@@ -485,10 +478,10 @@ export default function YourActivityPage() {
         );
       case 'published':
         return (
-          <div className="text-left">
-            <h2 className="text-xl font-bold text-white mb-4 text-left">Published Games</h2>
-            <div className="space-y-3 text-left">
-              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 flex justify-between items-center text-left">
+          <div className="text-left w-full">
+            <h2 className="text-xl font-bold text-white mb-4 text-left w-full">Published Games</h2>
+            <div className="space-y-3 text-left w-full">
+              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 flex justify-between items-center text-left w-full">
                 <div className="text-left">
                   <div className="text-sm font-bold text-white text-left">Cyber Nexus // RPG</div>
                   <div className="text-xs text-slate-400 mt-1 text-left">Total Plays: 1.2k</div>
@@ -502,10 +495,10 @@ export default function YourActivityPage() {
         );
       case 'posts':
         return (
-          <div className="text-left">
-            <h2 className="text-xl font-bold text-white mb-4 text-left">Community Posts</h2>
-            <div className="space-y-3 text-left">
-              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left">
+          <div className="text-left w-full">
+            <h2 className="text-xl font-bold text-white mb-4 text-left w-full">Community Posts</h2>
+            <div className="space-y-3 text-left w-full">
+              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left w-full">
                 <div className="text-sm font-medium text-white mb-2 text-left">"Just integrated dynamic lighting and shadow effects..."</div>
                 <div className="text-xs text-pink-400 font-bold text-left">❤️ 42 Likes • 12 Comments</div>
               </div>
@@ -514,10 +507,10 @@ export default function YourActivityPage() {
         );
       case 'devlogs':
         return (
-          <div className="text-left">
-            <h2 className="text-xl font-bold text-white mb-4 text-left">DevLogs (Developer Logs)</h2>
-            <div className="space-y-3 text-left">
-              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left">
+          <div className="text-left w-full">
+            <h2 className="text-xl font-bold text-white mb-4 text-left w-full">DevLogs (Developer Logs)</h2>
+            <div className="space-y-3 text-left w-full">
+              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left w-full">
                 <div className="text-sm font-bold text-white text-left">DevLog #4: Lighting Setup</div>
                 <div className="text-xs text-slate-400 mt-1 text-left">Published 3 days ago</div>
               </div>
@@ -526,10 +519,10 @@ export default function YourActivityPage() {
         );
       case 'history':
         return (
-          <div className="text-left">
-            <h2 className="text-xl font-bold text-white mb-4 text-left">Play History</h2>
-            <div className="space-y-3 text-left">
-              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 flex justify-between text-left">
+          <div className="text-left w-full">
+            <h2 className="text-xl font-bold text-white mb-4 text-left w-full">Play History</h2>
+            <div className="space-y-3 text-left w-full">
+              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 flex justify-between text-left w-full">
                 <span className="text-sm font-bold text-white text-left">Quantum Runner 3D</span>
                 <span className="text-xs text-slate-400 text-left">Today, 4:30 PM</span>
               </div>
@@ -538,10 +531,10 @@ export default function YourActivityPage() {
         );
       case 'quests':
         return (
-          <div className="text-left">
-            <h2 className="text-xl font-bold text-white mb-4 text-left">Earned Badges & Quests</h2>
-            <div className="space-y-3 text-left">
-              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left">
+          <div className="text-left w-full">
+            <h2 className="text-xl font-bold text-white mb-4 text-left w-full">Earned Badges & Quests</h2>
+            <div className="space-y-3 text-left w-full">
+              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left w-full">
                 <div className="text-sm font-bold text-white text-left">🏆 Core Drive 2 Master</div>
                 <div className="text-xs text-slate-400 mt-1 text-left">Unlocked by publishing 1st game build.</div>
               </div>
@@ -550,10 +543,10 @@ export default function YourActivityPage() {
         );
       case 'saved':
         return (
-          <div className="text-left">
-            <h2 className="text-xl font-bold text-white mb-4 text-left">Saved / Bookmarked Projects</h2>
-            <div className="space-y-3 text-left">
-              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left">
+          <div className="text-left w-full">
+            <h2 className="text-xl font-bold text-white mb-4 text-left w-full">Saved / Bookmarked Projects</h2>
+            <div className="space-y-3 text-left w-full">
+              <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left w-full">
                 <div className="text-sm font-bold text-white text-left">Neon Protocol Zero</div>
                 <div className="text-xs text-slate-400 mt-1 text-left">Bookmarked for offline testing</div>
               </div>
@@ -567,12 +560,12 @@ export default function YourActivityPage() {
 
   return (
     <main
-      style={{ textAlign: 'left' }}
-      className="min-h-screen bg-[#070514] text-white flex flex-col px-4 py-8 max-w-2xl mx-auto w-full relative select-none text-left"
+      style={{ textAlign: 'left', alignItems: 'flex-start' }}
+      className="min-h-screen bg-[#070514] text-white flex flex-col items-start px-4 py-8 max-w-2xl mx-auto w-full relative select-none text-left"
     >
       <div className="absolute top-0 left-1/4 w-80 h-80 bg-pink-600/15 rounded-full blur-[100px] pointer-events-none"></div>
 
-      {/* Header & Back Button (Tap-size locked on left side for both mobile & laptop) */}
+      {/* Header & Back Button (Left locked across mobile & laptop) */}
       <div className="flex flex-col items-start gap-4 mb-6 text-left w-full">
         {selectedView ? (
           <button
@@ -603,7 +596,7 @@ export default function YourActivityPage() {
 
       {/* Dynamic View Container */}
       {selectedView ? (
-        <div className="bg-slate-900/90 border border-pink-500/40 rounded-2xl p-6 shadow-[0_0_25px_rgba(236,72,153,0.15)] text-left w-full">
+        <div className="bg-slate-900/90 border border-pink-500/40 rounded-2xl p-4 sm:p-6 shadow-[0_0_25px_rgba(236,72,153,0.15)] text-left w-full">
           {renderContent()}
         </div>
       ) : (
