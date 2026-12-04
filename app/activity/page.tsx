@@ -50,28 +50,31 @@ export default function YourActivityPage() {
   const [activityGames, setActivityGames] = useState<ActivityGameItem[]>(DEFAULT_ACTIVITY_GAMES);
   const [liveStatusMessage, setLiveStatusMessage] = useState('');
 
+  const normalizeGamesList = useCallback((rawList: any[]): ActivityGameItem[] => {
+    return rawList
+      .filter((item: any) => item && (item.liked || item.favorite))
+      .map((item: any, idx: number) => ({
+        id: String(item.id ?? item.slug ?? `game_${idx}`),
+        title: String(item.title ?? item.name ?? `Game ${idx + 1}`),
+        genre: String(item.genre ?? 'Indie Game'),
+        developer: String(item.developer ?? item.studio ?? 'IndiePulse Creator'),
+        timestamp: String(item.timestamp ?? 'Updated just now • Game'),
+        liked: Boolean(item.liked),
+        favorite: Boolean(item.favorite),
+        playUrl:
+          typeof item.playUrl === 'string' && item.playUrl.trim()
+            ? item.playUrl
+            : `/games/${encodeURIComponent(String(item.id ?? item.slug ?? `game_${idx}`))}`,
+      }));
+  }, []);
+
   const syncLiveGamesFromStorage = useCallback(() => {
     try {
       const savedPrimary = localStorage.getItem('indiePulse_game_likes_favorites_v1');
       if (savedPrimary) {
         const parsed = JSON.parse(savedPrimary);
         if (Array.isArray(parsed)) {
-          const normalized: ActivityGameItem[] = parsed
-            .filter((item: any) => item && (item.liked || item.favorite))
-            .map((item: any, idx: number) => ({
-              id: String(item.id ?? item.slug ?? `game_${idx}`),
-              title: String(item.title ?? item.name ?? `Game ${idx + 1}`),
-              genre: String(item.genre ?? 'Indie Game'),
-              developer: String(item.developer ?? item.studio ?? 'IndiePulse Creator'),
-              timestamp: String(item.timestamp ?? 'Updated just now • Game'),
-              liked: Boolean(item.liked),
-              favorite: Boolean(item.favorite),
-              playUrl:
-                typeof item.playUrl === 'string' && item.playUrl.trim()
-                  ? item.playUrl
-                  : `/games/${encodeURIComponent(String(item.id ?? item.slug ?? `game_${idx}`))}`,
-            }));
-          setActivityGames(normalized);
+          setActivityGames(normalizeGamesList(parsed));
           return;
         }
       }
@@ -116,9 +119,43 @@ export default function YourActivityPage() {
     } catch {
       // Safe fallback to current state
     }
-  }, []);
+  }, [normalizeGamesList]);
 
-  const persistLiveGamesToStorage = useCallback((nextGames: ActivityGameItem[]) => {
+  const syncLiveGamesFromDatabase = useCallback(async () => {
+    try {
+      const res = await fetch('/api/account/activity', { method: 'GET', cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      const dbGames = Array.isArray(data?.games)
+        ? data.games
+        : Array.isArray(data?.items)
+        ? data.items
+        : Array.isArray(data)
+        ? data
+        : null;
+      if (dbGames) {
+        const normalized = normalizeGamesList(dbGames);
+        setActivityGames(normalized);
+        try {
+          localStorage.setItem('indiePulse_game_likes_favorites_v1', JSON.stringify(normalized));
+          localStorage.setItem(
+            'indiePulse_liked_games_v1',
+            JSON.stringify(normalized.filter((g) => g.liked))
+          );
+          localStorage.setItem(
+            'indiePulse_favorite_games_v1',
+            JSON.stringify(normalized.filter((g) => g.favorite))
+          );
+        } catch {
+          // Safe storage sync
+        }
+      }
+    } catch {
+      // Safe fallback when backend endpoint is offline
+    }
+  }, [normalizeGamesList]);
+
+  const persistLiveGamesToStorage = useCallback(async (nextGames: ActivityGameItem[]) => {
     try {
       localStorage.setItem('indiePulse_game_likes_favorites_v1', JSON.stringify(nextGames));
       localStorage.setItem(
@@ -136,10 +173,35 @@ export default function YourActivityPage() {
     } catch {
       // Safe storage write
     }
+
+    const dbPayload = {
+      games: nextGames,
+      likedGames: nextGames.filter((g) => g.liked),
+      favoriteGames: nextGames.filter((g) => g.favorite),
+      updatedAt: new Date().toISOString(),
+    };
+
+    try {
+      const primaryRes = await fetch('/api/account/activity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(dbPayload),
+      });
+      if (!primaryRes.ok) {
+        await fetch('/api/activity', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(dbPayload),
+        });
+      }
+    } catch {
+      // Safe fallback when backend endpoint is offline
+    }
   }, []);
 
   useEffect(() => {
     syncLiveGamesFromStorage();
+    syncLiveGamesFromDatabase();
     const handleCustomSync = () => syncLiveGamesFromStorage();
     window.addEventListener('storage', handleCustomSync);
     window.addEventListener('focus', handleCustomSync);
@@ -151,7 +213,7 @@ export default function YourActivityPage() {
       window.removeEventListener('indiepulse:game-likes-updated', handleCustomSync);
       window.removeEventListener('indiepulse:game-favorites-updated', handleCustomSync);
     };
-  }, [syncLiveGamesFromStorage]);
+  }, [syncLiveGamesFromStorage, syncLiveGamesFromDatabase]);
 
   const showToast = (msg: string) => {
     setLiveStatusMessage(msg);
@@ -264,12 +326,12 @@ export default function YourActivityPage() {
               />
             </div>
 
-            {/* Filter Tabs */}
-            <div className="flex flex-wrap items-center gap-2 text-left">
+            {/* Filter Tabs (Single clean row) */}
+            <div className="flex items-center gap-2 overflow-x-auto text-left">
               <button
                 type="button"
                 onClick={() => setLikesFilter('all')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer text-left ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap text-left ${
                   likesFilter === 'all'
                     ? 'bg-pink-600/30 border-pink-500 text-pink-200'
                     : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white'
@@ -280,7 +342,7 @@ export default function YourActivityPage() {
               <button
                 type="button"
                 onClick={() => setLikesFilter('liked')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer text-left ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap text-left ${
                   likesFilter === 'liked'
                     ? 'bg-pink-600/30 border-pink-500 text-pink-200'
                     : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white'
@@ -291,7 +353,7 @@ export default function YourActivityPage() {
               <button
                 type="button"
                 onClick={() => setLikesFilter('favorites')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer text-left ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap text-left ${
                   likesFilter === 'favorites'
                     ? 'bg-pink-600/30 border-pink-500 text-pink-200'
                     : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white'
@@ -336,7 +398,7 @@ export default function YourActivityPage() {
                     <div className="flex flex-wrap items-center gap-2 pt-1 text-left">
                       <Link
                         href={game.playUrl}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-300 text-xs font-bold transition text-left"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-300 text-xs font-bold transition shrink-0 whitespace-nowrap text-left"
                       >
                         <span>▶</span>
                         <span>Play Now</span>
@@ -345,7 +407,7 @@ export default function YourActivityPage() {
                       <button
                         type="button"
                         onClick={() => handleToggleLike(game.id)}
-                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer text-left ${
+                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap text-left ${
                           game.liked
                             ? 'bg-pink-600/25 border-pink-500/60 text-pink-200'
                             : 'bg-slate-900/70 border-slate-700 text-slate-300'
@@ -358,7 +420,7 @@ export default function YourActivityPage() {
                       <button
                         type="button"
                         onClick={() => handleToggleFavorite(game.id)}
-                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer text-left ${
+                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap text-left ${
                           game.favorite
                             ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
                             : 'bg-slate-900/70 border-slate-700 text-slate-300'
@@ -371,7 +433,7 @@ export default function YourActivityPage() {
                       <button
                         type="button"
                         onClick={() => handleRemoveGameActivity(game.id)}
-                        className="inline-flex items-center px-3 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-300 text-xs font-semibold transition cursor-pointer text-left"
+                        className="inline-flex items-center px-3 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-300 text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap text-left"
                       >
                         Remove
                       </button>
@@ -424,7 +486,7 @@ export default function YourActivityPage() {
                 </span>
               </div>
             </div>
-          </div>
+         </div>
         );
       case 'posts':
         return (
@@ -504,6 +566,7 @@ export default function YourActivityPage() {
           <button
             type="button"
             onClick={() => setSelectedView(null)}
+            style={{ width: 'fit-content', flex: '0 0 auto' }}
             className="self-start w-fit inline-flex items-center justify-center shrink-0 px-4 py-1.5 rounded-full bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 text-white text-xs font-bold shadow-[0_0_15px_rgba(236,72,153,0.4)] border border-pink-400/40 transition-all cursor-pointer text-left"
           >
             Back
@@ -511,6 +574,7 @@ export default function YourActivityPage() {
         ) : (
           <Link
             href="/menu"
+            style={{ width: 'fit-content', flex: '0 0 auto' }}
             className="self-start w-fit inline-flex items-center justify-center shrink-0 px-4 py-1.5 rounded-full bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 text-white text-xs font-bold shadow-[0_0_15px_rgba(236,72,153,0.4)] border border-pink-400/40 transition-all cursor-pointer text-left"
           >
             Back
@@ -651,4 +715,4 @@ export default function YourActivityPage() {
       )}
     </main>
   );
-}
+} 
