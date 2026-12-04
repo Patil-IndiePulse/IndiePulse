@@ -74,7 +74,8 @@ export default function YourActivityPage() {
       if (savedPrimary) {
         const parsed = JSON.parse(savedPrimary);
         if (Array.isArray(parsed)) {
-          setActivityGames(normalizeGamesList(parsed));
+          const normalized = normalizeGamesList(parsed);
+          setActivityGames(normalized.length > 0 ? normalized : DEFAULT_ACTIVITY_GAMES);
           return;
         }
       }
@@ -114,7 +115,8 @@ export default function YourActivityPage() {
           });
         });
 
-        setActivityGames(Array.from(mapById.values()));
+        const merged = Array.from(mapById.values());
+        setActivityGames(merged.length > 0 ? merged : DEFAULT_ACTIVITY_GAMES);
       }
     } catch {
       // Safe fallback to current state
@@ -135,19 +137,21 @@ export default function YourActivityPage() {
         : null;
       if (dbGames) {
         const normalized = normalizeGamesList(dbGames);
-        setActivityGames(normalized);
-        try {
-          localStorage.setItem('indiePulse_game_likes_favorites_v1', JSON.stringify(normalized));
-          localStorage.setItem(
-            'indiePulse_liked_games_v1',
-            JSON.stringify(normalized.filter((g) => g.liked))
-          );
-          localStorage.setItem(
-            'indiePulse_favorite_games_v1',
-            JSON.stringify(normalized.filter((g) => g.favorite))
-          );
-        } catch {
-          // Safe storage sync
+        if (normalized.length > 0) {
+          setActivityGames(normalized);
+          try {
+            localStorage.setItem('indiePulse_game_likes_favorites_v1', JSON.stringify(normalized));
+            localStorage.setItem(
+              'indiePulse_liked_games_v1',
+              JSON.stringify(normalized.filter((g) => g.liked))
+            );
+            localStorage.setItem(
+              'indiePulse_favorite_games_v1',
+              JSON.stringify(normalized.filter((g) => g.favorite))
+            );
+          } catch {
+            // Safe storage sync
+          }
         }
       }
     } catch {
@@ -326,11 +330,12 @@ export default function YourActivityPage() {
               />
             </div>
 
-            {/* Filter Tabs (Single clean row) */}
+            {/* Filter Tabs (Single clean row on both mobile & laptop) */}
             <div className="flex items-center gap-2 overflow-x-auto text-left">
               <button
                 type="button"
                 onClick={() => setLikesFilter('all')}
+                style={{ width: 'fit-content', flex: '0 0 auto' }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap text-left ${
                   likesFilter === 'all'
                     ? 'bg-pink-600/30 border-pink-500 text-pink-200'
@@ -342,6 +347,7 @@ export default function YourActivityPage() {
               <button
                 type="button"
                 onClick={() => setLikesFilter('liked')}
+                style={{ width: 'fit-content', flex: '0 0 auto' }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap text-left ${
                   likesFilter === 'liked'
                     ? 'bg-pink-600/30 border-pink-500 text-pink-200'
@@ -353,6 +359,7 @@ export default function YourActivityPage() {
               <button
                 type="button"
                 onClick={() => setLikesFilter('favorites')}
+                style={{ width: 'fit-content', flex: '0 0 auto' }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer shrink-0 whitespace-nowrap text-left ${
                   likesFilter === 'favorites'
                     ? 'bg-pink-600/30 border-pink-500 text-pink-200'
@@ -374,6 +381,7 @@ export default function YourActivityPage() {
                 <div className="pt-1 text-left">
                   <Link
                     href="/games"
+                    style={{ width: 'fit-content', flex: '0 0 auto' }}
                     className="inline-flex items-center px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-pink-600 to-purple-600 text-white text-xs font-bold text-left"
                   >
                     Explore Games
@@ -398,6 +406,7 @@ export default function YourActivityPage() {
                     <div className="flex flex-wrap items-center gap-2 pt-1 text-left">
                       <Link
                         href={game.playUrl}
+                        style={{ width: 'fit-content', flex: '0 0 auto' }}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-300 text-xs font-bold transition shrink-0 whitespace-nowrap text-left"
                       >
                         <span>▶</span>
@@ -407,6 +416,7 @@ export default function YourActivityPage() {
                       <button
                         type="button"
                         onClick={() => handleToggleLike(game.id)}
+                        style={{ width: 'fit-content', flex: '0 0 auto' }}
                         className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap text-left ${
                           game.liked
                             ? 'bg-pink-600/25 border-pink-500/60 text-pink-200'
@@ -420,6 +430,7 @@ export default function YourActivityPage() {
                       <button
                         type="button"
                         onClick={() => handleToggleFavorite(game.id)}
+                        style={{ width: 'fit-content', flex: '0 0 auto' }}
                         className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap text-left ${
                           game.favorite
                             ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
@@ -433,6 +444,7 @@ export default function YourActivityPage() {
                       <button
                         type="button"
                         onClick={() => handleRemoveGameActivity(game.id)}
+                        style={{ width: 'fit-content', flex: '0 0 auto' }}
                         className="inline-flex items-center px-3 py-1.5 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-300 text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap text-left"
                       >
                         Remove
@@ -486,7 +498,7 @@ export default function YourActivityPage() {
                 </span>
               </div>
             </div>
-         </div>
+          </div>
         );
       case 'posts':
         return (
@@ -560,13 +572,13 @@ export default function YourActivityPage() {
     >
       <div className="absolute top-0 left-1/4 w-80 h-80 bg-pink-600/15 rounded-full blur-[100px] pointer-events-none"></div>
 
-      {/* Header & Back Button (Tap-size locked on left side) */}
+      {/* Header & Back Button (Tap-size locked on left side for both mobile & laptop) */}
       <div className="flex flex-col items-start gap-4 mb-6 text-left w-full">
         {selectedView ? (
           <button
             type="button"
             onClick={() => setSelectedView(null)}
-            style={{ width: 'fit-content', flex: '0 0 auto' }}
+            style={{ width: 'fit-content', maxWidth: 'max-content', flex: '0 0 auto' }}
             className="self-start w-fit inline-flex items-center justify-center shrink-0 px-4 py-1.5 rounded-full bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 text-white text-xs font-bold shadow-[0_0_15px_rgba(236,72,153,0.4)] border border-pink-400/40 transition-all cursor-pointer text-left"
           >
             Back
@@ -574,7 +586,7 @@ export default function YourActivityPage() {
         ) : (
           <Link
             href="/menu"
-            style={{ width: 'fit-content', flex: '0 0 auto' }}
+            style={{ width: 'fit-content', maxWidth: 'max-content', flex: '0 0 auto' }}
             className="self-start w-fit inline-flex items-center justify-center shrink-0 px-4 py-1.5 rounded-full bg-gradient-to-r from-pink-600 to-purple-600 hover:from-pink-500 hover:to-purple-500 text-white text-xs font-bold shadow-[0_0_15px_rgba(236,72,153,0.4)] border border-pink-400/40 transition-all cursor-pointer text-left"
           >
             Back
@@ -715,4 +727,4 @@ export default function YourActivityPage() {
       )}
     </main>
   );
-} 
+}
