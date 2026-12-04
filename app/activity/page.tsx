@@ -338,7 +338,8 @@ export default function YourActivityPage() {
               <button
                 type="button"
                 onClick={() => setLikesFilter('all')}
-                className={`w-full min-w-0 px-1.5 py-1 rounded-md text-[10px] sm:text-xs font-bold border transition cursor-pointer whitespace-nowrap text-center ${
+                style={{ width: '100%', minWidth: 0, maxWidth: '100%' }}
+                className={`w-full min-w-0 px-1.5 py-1 rounded-md text-[10px] sm:text-xs font-bold border transition cursor-pointer whitespace-nowrap truncate text-center ${
                   likesFilter === 'all'
                     ? 'bg-pink-600/30 border-pink-500 text-pink-200'
                     : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white'
@@ -349,7 +350,8 @@ export default function YourActivityPage() {
               <button
                 type="button"
                 onClick={() => setLikesFilter('liked')}
-                className={`w-full min-w-0 px-1.5 py-1 rounded-md text-[10px] sm:text-xs font-bold border transition cursor-pointer whitespace-nowrap text-center ${
+                style={{ width: '100%', minWidth: 0, maxWidth: '100%' }}
+                className={`w-full min-w-0 px-1.5 py-1 rounded-md text-[10px] sm:text-xs font-bold border transition cursor-pointer whitespace-nowrap truncate text-center ${
                   likesFilter === 'liked'
                     ? 'bg-pink-600/30 border-pink-500 text-pink-200'
                     : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white'
@@ -360,7 +362,8 @@ export default function YourActivityPage() {
               <button
                 type="button"
                 onClick={() => setLikesFilter('favorites')}
-                className={`w-full min-w-0 px-1.5 py-1 rounded-md text-[10px] sm:text-xs font-bold border transition cursor-pointer whitespace-nowrap text-center ${
+                style={{ width: '100%', minWidth: 0, maxWidth: '100%' }}
+                className={`w-full min-w-0 px-1.5 py-1 rounded-md text-[10px] sm:text-xs font-bold border transition cursor-pointer whitespace-nowrap truncate text-center ${
                   likesFilter === 'favorites'
                     ? 'bg-pink-600/30 border-pink-500 text-pink-200'
                     : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white'
@@ -394,7 +397,7 @@ export default function YourActivityPage() {
                   <div
                     key={game.id}
                     style={{ textAlign: 'left' }}
-                    className="p-3.5 sm:p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 space-y-2.5 text-left w-full"
+                    className="p-3 sm:p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 space-y-2.5 text-left w-full overflow-hidden"
                   >
                     <div style={{ textAlign: 'left' }} className="space-y-0.5 text-left w-full">
                       <div style={{ textAlign: 'left' }} className="text-sm font-bold text-white text-left w-full">
@@ -408,48 +411,52 @@ export default function YourActivityPage() {
                       </div>
                     </div>
 
-                    {/* Single-line locked action row visible on both mobile & laptop */}
-                    <div className="flex flex-row items-center justify-start gap-1 pt-0.5 w-full">
+                    {/* Equal 4-column single-line action row: all 4 buttons fit inside card on mobile & laptop */}
+                    <div className="grid grid-cols-4 gap-1 pt-0.5 w-full">
                       <Link
                         href={game.playUrl}
-                        className="inline-flex items-center justify-center gap-1 px-1.5 sm:px-2.5 py-1 rounded-md bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-300 text-[10px] sm:text-xs font-bold transition shrink-0 whitespace-nowrap"
+                        style={{ width: '100%', minWidth: 0, maxWidth: '100%' }}
+                        className="inline-flex items-center justify-center gap-0.5 px-1 py-1 rounded-md bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-300 text-[9.5px] sm:text-xs font-bold transition whitespace-nowrap truncate"
                       >
                         <span>▶</span>
-                        <span>Play Now</span>
+                        <span className="truncate">Play Now</span>
                       </Link>
 
                       <button
                         type="button"
                         onClick={() => handleToggleLike(game.id)}
-                        className={`inline-flex items-center justify-center gap-0.5 px-1.5 sm:px-2.5 py-1 rounded-md border text-[10px] sm:text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap ${
+                        style={{ width: '100%', minWidth: 0, maxWidth: '100%' }}
+                        className={`inline-flex items-center justify-center gap-0.5 px-1 py-1 rounded-md border text-[9.5px] sm:text-xs font-semibold transition cursor-pointer whitespace-nowrap truncate ${
                           game.liked
                             ? 'bg-pink-600/25 border-pink-500/60 text-pink-200'
                             : 'bg-slate-900/70 border-slate-700 text-slate-300'
                         }`}
                       >
                         <span>❤️</span>
-                        <span>{game.liked ? 'Liked' : 'Like'}</span>
+                        <span className="truncate">{game.liked ? 'Liked' : 'Like'}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => handleToggleFavorite(game.id)}
-                        className={`inline-flex items-center justify-center gap-0.5 px-1.5 sm:px-2.5 py-1 rounded-md border text-[10px] sm:text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap ${
+                        style={{ width: '100%', minWidth: 0, maxWidth: '100%' }}
+                        className={`inline-flex items-center justify-center gap-0.5 px-1 py-1 rounded-md border text-[9.5px] sm:text-xs font-semibold transition cursor-pointer whitespace-nowrap truncate ${
                           game.favorite
                             ? 'bg-amber-500/20 border-amber-400/60 text-amber-200'
                             : 'bg-slate-900/70 border-slate-700 text-slate-300'
                         }`}
                       >
                         <span>⭐</span>
-                        <span>{game.favorite ? 'Favorited' : 'Favorite'}</span>
+                        <span className="truncate">{game.favorite ? 'Favorited' : 'Favorite'}</span>
                       </button>
 
                       <button
                         type="button"
                         onClick={() => handleRemoveGameActivity(game.id)}
-                        className="inline-flex items-center justify-center px-1.5 sm:px-2.5 py-1 rounded-md bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-300 text-[10px] sm:text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap"
+                        style={{ width: '100%', minWidth: 0, maxWidth: '100%' }}
+                        className="inline-flex items-center justify-center px-1 py-1 rounded-md bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/40 text-rose-300 text-[9.5px] sm:text-xs font-semibold transition cursor-pointer whitespace-nowrap truncate"
                       >
-                        Remove
+                        <span className="truncate">Remove</span>
                       </button>
                     </div>
                   </div>
@@ -570,7 +577,7 @@ export default function YourActivityPage() {
   return (
     <main
       style={{ textAlign: 'left', alignItems: 'flex-start' }}
-      className="min-h-screen bg-[#070514] text-white flex flex-col items-start px-3.5 sm:px-4 py-8 max-w-2xl mx-auto w-full relative select-none text-left"
+      className="min-h-screen bg-[#070514] text-white flex flex-col items-start px-3.5 sm:px-4 py-8 max-w-2xl mx-auto w-full relative select-none text-left overflow-x-hidden"
     >
       <div className="absolute top-0 left-1/4 w-80 h-80 bg-pink-600/15 rounded-full blur-[100px] pointer-events-none"></div>
 
@@ -605,7 +612,7 @@ export default function YourActivityPage() {
 
       {/* Dynamic View Container */}
       {selectedView ? (
-        <div style={{ textAlign: 'left' }} className="bg-slate-900/90 border border-pink-500/40 rounded-2xl p-3.5 sm:p-6 shadow-[0_0_25px_rgba(236,72,153,0.15)] text-left w-full">
+        <div style={{ textAlign: 'left' }} className="bg-slate-900/90 border border-pink-500/40 rounded-2xl p-3.5 sm:p-6 shadow-[0_0_25px_rgba(236,72,153,0.15)] text-left w-full overflow-hidden">
           {renderContent()}
         </div>
       ) : (
