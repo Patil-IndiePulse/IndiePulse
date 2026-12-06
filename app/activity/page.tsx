@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 interface ActivityGameItem {
   id: string;
@@ -12,6 +12,8 @@ interface ActivityGameItem {
   liked: boolean;
   favorite: boolean;
   playUrl: string;
+  orientation?: 'horizontal' | 'vertical' | 'auto';
+  embedUrl?: string;
 }
 
 const DEFAULT_ACTIVITY_GAMES: ActivityGameItem[] = [
@@ -24,6 +26,7 @@ const DEFAULT_ACTIVITY_GAMES: ActivityGameItem[] = [
     liked: true,
     favorite: true,
     playUrl: '/games/cyber-nexus-rpg',
+    orientation: 'horizontal',
   },
   {
     id: 'neon-protocol-zero',
@@ -34,6 +37,7 @@ const DEFAULT_ACTIVITY_GAMES: ActivityGameItem[] = [
     liked: true,
     favorite: true,
     playUrl: '/games/neon-protocol-zero',
+    orientation: 'vertical',
   },
 ];
 
@@ -43,6 +47,14 @@ const GAME_ACTIVITY_STORAGE_KEYS = [
   'indiePulse_favorite_games_v1',
 ];
 
+const DISCOVER_GAME_STORAGE_KEYS = [
+  'indiePulse_discover_games_v1',
+  'indiePulse_game_projects_v1',
+  'indiePulse_published_games_v1',
+  'indiePulse_uploaded_games_v1',
+  'indiePulse_games_v1',
+];
+
 export default function YourActivityPage() {
   const [selectedView, setSelectedView] = useState<string | null>(null);
   const [likesFilter, setLikesFilter] = useState<'all' | 'liked' | 'favorites'>('all');
@@ -50,22 +62,123 @@ export default function YourActivityPage() {
   const [activityGames, setActivityGames] = useState<ActivityGameItem[]>(DEFAULT_ACTIVITY_GAMES);
   const [liveStatusMessage, setLiveStatusMessage] = useState('');
 
+  // In-browser game runner, game-over score, ad & auto-resume states
+  const [activePlayingGame, setActivePlayingGame] = useState<ActivityGameItem | null>(null);
+  const [detectedMode, setDetectedMode] = useState<'horizontal' | 'vertical'>('horizontal');
+  const [gameScore, setGameScore] = useState<number>(0);
+  const [isGameLost, setIsGameLost] = useState<boolean>(false);
+  const [showAdModal, setShowAdModal] = useState<boolean>(false);
+  const [adSecondsLeft, setAdSecondsLeft] = useState<number>(5);
+  const [resumeCountdown, setResumeCountdown] = useState<number | null>(null);
+  const [gameRunKey, setGameRunKey] = useState<number>(1);
+  const scoreIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const detectGameOrientation = useCallback((game: ActivityGameItem): 'horizontal' | 'vertical' => {
+    if (game.orientation === 'vertical') return 'vertical';
+    if (game.orientation === 'horizontal') return 'horizontal';
+    const text = `${game.genre} ${game.title}`.toLowerCase();
+    if (text.includes('runner') || text.includes('vertical') || text.includes('stack') || text.includes('jump')) {
+      return 'vertical';
+    }
+    if (typeof window !== 'undefined' && window.innerHeight > window.innerWidth && game.orientation === 'auto') {
+      return 'vertical';
+    }
+    return 'horizontal';
+  }, []);
+
+  const mergeDiscoverUploadedGames = useCallback((baseList: ActivityGameItem[]): ActivityGameItem[] => {
+    const mapById = new Map<string, ActivityGameItem>();
+    baseList.forEach((g) => mapById.set(g.id, g));
+
+    try {
+      for (const key of DISCOVER_GAME_STORAGE_KEYS) {
+        const raw = localStorage.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        const list = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray(parsed?.games)
+          ? parsed.games
+          : Array.isArray(parsed?.projects)
+          ? parsed.projects
+          : [];
+
+        list.forEach((item: any, idx: number) => {
+          if (!item) return;
+          const id = String(item.id ?? item.slug ?? item.title ?? `discover_game_${idx}`);
+          const existing = mapById.get(id);
+          const rawOrient = String(item.orientation ?? item.layout ?? item.mode ?? '').toLowerCase();
+          const orient: 'horizontal' | 'vertical' | 'auto' =
+            rawOrient.includes('vert') || rawOrient.includes('portrait')
+              ? 'vertical'
+              : rawOrient.includes('horiz') || rawOrient.includes('landscape')
+              ? 'horizontal'
+              : 'auto';
+
+          mapById.set(id, {
+            id,
+            title: String(item.title ?? item.name ?? item.projectName ?? existing?.title ?? `Game ${idx + 1}`),
+            genre: String(item.genre ?? item.category ?? existing?.genre ?? 'Discover Game'),
+            developer: String(item.developer ?? item.studio ?? item.creator ?? existing?.developer ?? 'IndiePulse Dev'),
+            timestamp: String(item.timestamp ?? existing?.timestamp ?? 'Discover Project • Game'),
+            liked: existing ? existing.liked : Boolean(item.liked),
+            favorite: existing ? existing.favorite : Boolean(item.favorite),
+            playUrl:
+              typeof item.playUrl === 'string' && item.playUrl.trim()
+                ? item.playUrl
+                : `/games/${encodeURIComponent(id)}`,
+            orientation: existing?.orientation ?? orient,
+            embedUrl:
+              typeof item.embedUrl === 'string' && item.embedUrl.trim()
+                ? item.embedUrl
+                : typeof item.gameUrl === 'string' && item.gameUrl.trim()
+                ? item.gameUrl
+                : typeof item.url === 'string' && item.url.trim()
+                ? item.url
+                : undefined,
+          });
+        });
+      }
+    } catch {
+      // Safe discover storage parse
+    }
+
+    return Array.from(mapById.values());
+  }, []);
+
   const normalizeGamesList = useCallback((rawList: any[]): ActivityGameItem[] => {
     return rawList
-      .filter((item: any) => item && (item.liked || item.favorite))
-      .map((item: any, idx: number) => ({
-        id: String(item.id ?? item.slug ?? `game_${idx}`),
-        title: String(item.title ?? item.name ?? `Game ${idx + 1}`),
-        genre: String(item.genre ?? 'Indie Game'),
-        developer: String(item.developer ?? item.studio ?? 'IndiePulse Creator'),
-        timestamp: String(item.timestamp ?? 'Updated just now • Game'),
-        liked: Boolean(item.liked),
-        favorite: Boolean(item.favorite),
-        playUrl:
-          typeof item.playUrl === 'string' && item.playUrl.trim()
-            ? item.playUrl
-            : `/games/${encodeURIComponent(String(item.id ?? item.slug ?? `game_${idx}`))}`,
-      }));
+      .filter((item: any) => item && (item.liked || item.favorite || item.isDiscoverProject))
+      .map((item: any, idx: number) => {
+        const rawOrient = String(item.orientation ?? item.layout ?? item.mode ?? '').toLowerCase();
+        const orient: 'horizontal' | 'vertical' | 'auto' =
+          rawOrient.includes('vert') || rawOrient.includes('portrait')
+            ? 'vertical'
+            : rawOrient.includes('horiz') || rawOrient.includes('landscape')
+            ? 'horizontal'
+            : 'auto';
+
+        return {
+          id: String(item.id ?? item.slug ?? `game_${idx}`),
+          title: String(item.title ?? item.name ?? `Game ${idx + 1}`),
+          genre: String(item.genre ?? 'Indie Game'),
+          developer: String(item.developer ?? item.studio ?? 'IndiePulse Creator'),
+          timestamp: String(item.timestamp ?? 'Updated just now • Game'),
+          liked: Boolean(item.liked),
+          favorite: Boolean(item.favorite),
+          playUrl:
+            typeof item.playUrl === 'string' && item.playUrl.trim()
+              ? item.playUrl
+              : `/games/${encodeURIComponent(String(item.id ?? item.slug ?? `game_${idx}`))}`,
+          orientation: orient,
+          embedUrl:
+            typeof item.embedUrl === 'string' && item.embedUrl.trim()
+              ? item.embedUrl
+              : typeof item.gameUrl === 'string' && item.gameUrl.trim()
+              ? item.gameUrl
+              : undefined,
+        };
+      });
   }, []);
 
   const syncLiveGamesFromStorage = useCallback(() => {
@@ -75,7 +188,8 @@ export default function YourActivityPage() {
         const parsed = JSON.parse(savedPrimary);
         if (Array.isArray(parsed)) {
           const normalized = normalizeGamesList(parsed);
-          setActivityGames(normalized.length > 0 ? normalized : DEFAULT_ACTIVITY_GAMES);
+          const base = normalized.length > 0 ? normalized : DEFAULT_ACTIVITY_GAMES;
+          setActivityGames(mergeDiscoverUploadedGames(base));
           return;
         }
       }
@@ -116,48 +230,74 @@ export default function YourActivityPage() {
         });
 
         const merged = Array.from(mapById.values());
-        setActivityGames(merged.length > 0 ? merged : DEFAULT_ACTIVITY_GAMES);
+        const base = merged.length > 0 ? merged : DEFAULT_ACTIVITY_GAMES;
+        setActivityGames(mergeDiscoverUploadedGames(base));
+      } else {
+        setActivityGames(mergeDiscoverUploadedGames(DEFAULT_ACTIVITY_GAMES));
       }
     } catch {
       // Safe fallback to current state
     }
-  }, [normalizeGamesList]);
+  }, [normalizeGamesList, mergeDiscoverUploadedGames]);
 
   const syncLiveGamesFromDatabase = useCallback(async () => {
     try {
       const res = await fetch('/api/account/activity', { method: 'GET', cache: 'no-store' });
-      if (!res.ok) return;
-      const data = await res.json();
-      const dbGames = Array.isArray(data?.games)
-        ? data.games
-        : Array.isArray(data?.items)
-        ? data.items
-        : Array.isArray(data)
-        ? data
-        : null;
-      if (dbGames) {
-        const normalized = normalizeGamesList(dbGames);
-        if (normalized.length > 0) {
-          setActivityGames(normalized);
-          try {
-            localStorage.setItem('indiePulse_game_likes_favorites_v1', JSON.stringify(normalized));
-            localStorage.setItem(
-              'indiePulse_liked_games_v1',
-              JSON.stringify(normalized.filter((g) => g.liked))
-            );
-            localStorage.setItem(
-              'indiePulse_favorite_games_v1',
-              JSON.stringify(normalized.filter((g) => g.favorite))
-            );
-          } catch {
-            // Safe storage sync
+      if (res.ok) {
+        const data = await res.json();
+        const dbGames = Array.isArray(data?.games)
+          ? data.games
+          : Array.isArray(data?.items)
+          ? data.items
+          : Array.isArray(data)
+          ? data
+          : null;
+        if (dbGames) {
+          const normalized = normalizeGamesList(dbGames);
+          if (normalized.length > 0) {
+            setActivityGames(mergeDiscoverUploadedGames(normalized));
+            try {
+              localStorage.setItem('indiePulse_game_likes_favorites_v1', JSON.stringify(normalized));
+              localStorage.setItem(
+                'indiePulse_liked_games_v1',
+                JSON.stringify(normalized.filter((g) => g.liked))
+              );
+              localStorage.setItem(
+                'indiePulse_favorite_games_v1',
+                JSON.stringify(normalized.filter((g) => g.favorite))
+              );
+            } catch {
+              // Safe storage sync
+            }
           }
         }
       }
     } catch {
       // Safe fallback when backend endpoint is offline
     }
-  }, [normalizeGamesList]);
+
+    // Also pull uploaded games from Discover / Game Project API if available
+    try {
+      const discRes = await fetch('/api/games', { method: 'GET', cache: 'no-store' });
+      if (!discRes.ok) return;
+      const discData = await discRes.json();
+      const uploadedList = Array.isArray(discData?.games)
+        ? discData.games
+        : Array.isArray(discData)
+        ? discData
+        : [];
+      if (uploadedList.length > 0) {
+        try {
+          localStorage.setItem('indiePulse_discover_games_v1', JSON.stringify(uploadedList));
+        } catch {
+          // Safe storage write
+        }
+        setActivityGames((prev) => mergeDiscoverUploadedGames(prev));
+      }
+    } catch {
+      // Safe fallback
+    }
+  }, [normalizeGamesList, mergeDiscoverUploadedGames]);
 
   const persistLiveGamesToStorage = useCallback(async (nextGames: ActivityGameItem[]) => {
     try {
@@ -211,13 +351,94 @@ export default function YourActivityPage() {
     window.addEventListener('focus', handleCustomSync);
     window.addEventListener('indiepulse:game-likes-updated', handleCustomSync);
     window.addEventListener('indiepulse:game-favorites-updated', handleCustomSync);
+    window.addEventListener('indiepulse:discover-games-updated', handleCustomSync);
+    window.addEventListener('indiepulse:game-projects-updated', handleCustomSync);
     return () => {
       window.removeEventListener('storage', handleCustomSync);
       window.removeEventListener('focus', handleCustomSync);
       window.removeEventListener('indiepulse:game-likes-updated', handleCustomSync);
       window.removeEventListener('indiepulse:game-favorites-updated', handleCustomSync);
+      window.removeEventListener('indiepulse:discover-games-updated', handleCustomSync);
+      window.removeEventListener('indiepulse:game-projects-updated', handleCustomSync);
     };
   }, [syncLiveGamesFromStorage, syncLiveGamesFromDatabase]);
+
+  // Score progression while playing game in browser
+  useEffect(() => {
+    if (!activePlayingGame || isGameLost || showAdModal || resumeCountdown !== null) {
+      if (scoreIntervalRef.current) {
+        clearInterval(scoreIntervalRef.current);
+        scoreIntervalRef.current = null;
+      }
+      return;
+    }
+
+    scoreIntervalRef.current = setInterval(() => {
+      setGameScore((prev) => prev + 25);
+    }, 600);
+
+    return () => {
+      if (scoreIntervalRef.current) {
+        clearInterval(scoreIntervalRef.current);
+        scoreIntervalRef.current = null;
+      }
+    };
+  }, [activePlayingGame, isGameLost, showAdModal, resumeCountdown]);
+
+  // Full-screen company ad timer
+  useEffect(() => {
+    if (!showAdModal) return;
+    if (adSecondsLeft <= 0) {
+      setShowAdModal(false);
+      setIsGameLost(false);
+      setResumeCountdown(3);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setAdSecondsLeft((s) => s - 1);
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [showAdModal, adSecondsLeft]);
+
+  // Auto-resume lost game after showing seconds countdown on game
+  useEffect(() => {
+    if (resumeCountdown === null) return;
+    if (resumeCountdown <= 0) {
+      setResumeCountdown(null);
+      setGameRunKey((k) => k + 1);
+      return;
+    }
+    const timer = setTimeout(() => {
+      setResumeCountdown((c) => (c !== null ? c - 1 : null));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [resumeCountdown]);
+
+  const handleLaunchGameInBrowser = (game: ActivityGameItem) => {
+    setActivePlayingGame(game);
+    setDetectedMode(detectGameOrientation(game));
+    setGameScore(0);
+    setIsGameLost(false);
+    setShowAdModal(false);
+    setResumeCountdown(null);
+    setGameRunKey((k) => k + 1);
+  };
+
+  const handleTriggerGameLose = () => {
+    setIsGameLost(true);
+  };
+
+  const handleContinueAfterLose = () => {
+    setAdSecondsLeft(5);
+    setShowAdModal(true);
+  };
+
+  const handleCloseBrowserGame = () => {
+    setActivePlayingGame(null);
+    setIsGameLost(false);
+    setShowAdModal(false);
+    setResumeCountdown(null);
+  };
 
   const showToast = (msg: string) => {
     setLiveStatusMessage(msg);
@@ -302,9 +523,17 @@ export default function YourActivityPage() {
         return (
           <div style={{ textAlign: 'left' }} className="text-left space-y-3.5 w-full">
             <div style={{ textAlign: 'left' }} className="flex flex-col items-start gap-1.5 text-left w-full">
-              <h2 style={{ textAlign: 'left' }} className="text-lg sm:text-xl font-bold text-white text-left w-full">
-                Game Likes & Favorites
-              </h2>
+              <div className="flex items-center justify-between gap-2 w-full">
+                <h2 style={{ textAlign: 'left' }} className="text-lg sm:text-xl font-bold text-white text-left">
+                  Game Likes & Favorites
+                </h2>
+                <Link
+                  href="/discover"
+                  className="px-2.5 py-1 rounded-md bg-purple-600/25 hover:bg-purple-600/40 border border-purple-500/50 text-purple-200 text-[10px] sm:text-xs font-bold shrink-0 whitespace-nowrap"
+                >
+                  Discover Games →
+                </Link>
+              </div>
               <div style={{ textAlign: 'left' }} className="flex items-center gap-4 text-xs text-slate-300 text-left w-full">
                 <span className="text-left">
                   Liked: <strong className="text-pink-400">{totalLikedCount}</strong>
@@ -321,7 +550,7 @@ export default function YourActivityPage() {
               </div>
             )}
 
-            {/* Search Input */}
+            {/* Search Input (Instantly searches liked, favorite & discover uploaded games) */}
             <div style={{ textAlign: 'left' }} className="text-left w-full">
               <input
                 type="text"
@@ -373,6 +602,158 @@ export default function YourActivityPage() {
               </button>
             </div>
 
+            {/* Direct In-Browser Game Stage (Auto Horizontal / Vertical + Lose Score + Continue + Ad + Auto Resume) */}
+            {activePlayingGame && (
+              <div
+                style={{ textAlign: 'left' }}
+                className="p-3.5 sm:p-4 bg-[#050310] border border-emerald-500/50 rounded-2xl space-y-3 w-full"
+              >
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <div className="text-left">
+                    <div className="text-sm font-black text-white text-left">{activePlayingGame.title}</div>
+                    <div className="text-[11px] text-emerald-300 text-left">
+                      Live Browser Mode • Auto {detectedMode === 'vertical' ? 'Vertical (Portrait)' : 'Horizontal (Landscape)'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold text-amber-300">
+                      Score: {gameScore}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCloseBrowserGame}
+                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs font-bold text-slate-200 cursor-pointer"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                </div>
+
+                {/* Auto Horizontal or Vertical Game Viewport */}
+                <div
+                  key={gameRunKey}
+                  className={`relative mx-auto bg-gradient-to-br from-indigo-950/80 via-slate-900 to-purple-950/80 border border-slate-700/80 rounded-xl overflow-hidden flex flex-col items-center justify-center p-4 ${
+                    detectedMode === 'vertical'
+                      ? 'w-full max-w-[280px] aspect-[9/16]'
+                      : 'w-full aspect-video'
+                  }`}
+                >
+                  {resumeCountdown !== null ? (
+                    <div className="text-center space-y-2">
+                      <div className="text-xs uppercase tracking-wider text-emerald-300 font-bold">
+                        Resuming Game
+                      </div>
+                      <div className="text-4xl font-black text-white">{resumeCountdown}s</div>
+                      <div className="text-xs text-slate-300">
+                        Continuing with Score: <strong className="text-amber-300">{gameScore}</strong>
+                      </div>
+                    </div>
+                  ) : isGameLost ? (
+                    <div className="text-center space-y-3 w-full">
+                      <div className="text-xs font-bold uppercase tracking-wider text-rose-400">
+                        Game Over
+                      </div>
+                      <div className="text-lg sm:text-xl font-black text-white">
+                        Score: <span className="text-amber-300">{gameScore}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleContinueAfterLose}
+                        className="px-5 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 text-xs sm:text-sm font-black shadow-lg cursor-pointer"
+                      >
+                        Continue
+                      </button>
+                    </div>
+                  ) : activePlayingGame.embedUrl ? (
+                    <iframe
+                      src={activePlayingGame.embedUrl}
+                      title={activePlayingGame.title}
+                      className="w-full h-full border-0 rounded-lg"
+                      allowFullScreen
+                    />
+                  ) : (
+                    <div className="text-center space-y-2">
+                      <div className="text-xs font-semibold text-pink-300">
+                        {activePlayingGame.genre} • {activePlayingGame.developer}
+                      </div>
+                      <div className="text-base sm:text-lg font-black text-white">
+                        Running in Browser ({detectedMode})
+                      </div>
+                      <div className="text-xs text-slate-300">
+                        Live Score: <strong className="text-amber-300">{gameScore}</strong>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Controls to test score boost or lose & trigger Continue -> Ad -> Auto-Resume */}
+                <div className="flex items-center justify-between gap-2 w-full">
+                  <button
+                    type="button"
+                    onClick={() => setGameScore((s) => s + 100)}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-500/40 text-indigo-200 text-xs font-bold cursor-pointer"
+                  >
+                    +100 Score
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleTriggerGameLose}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600/25 hover:bg-rose-600/40 border border-rose-500/40 text-rose-200 text-xs font-bold cursor-pointer"
+                  >
+                    Simulate Lose
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Large-Screen Company Ad Overlay (Triggered on Continue after losing) */}
+            {showAdModal && (
+              <div
+                id="indiepulse-company-ad-slot"
+                className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex flex-col items-center justify-between p-4 sm:p-8 text-white"
+              >
+                <div className="w-full max-w-4xl flex items-center justify-between border-b border-slate-800 pb-3">
+                  <span className="px-2.5 py-1 rounded bg-amber-500/20 border border-amber-400/40 text-amber-300 text-xs font-bold">
+                    Sponsored Ad • Large Screen
+                  </span>
+                  <span className="text-xs sm:text-sm font-bold text-slate-300">
+                    Auto-resume in <strong className="text-emerald-400">{adSecondsLeft}s</strong>
+                  </span>
+                </div>
+
+                <div className="w-full max-w-4xl flex-1 my-4 rounded-2xl bg-gradient-to-br from-slate-900 via-purple-950/40 to-slate-900 border border-pink-500/40 flex flex-col items-center justify-center p-6 text-center space-y-3">
+                  <div className="text-xs uppercase tracking-widest text-pink-400 font-bold">
+                    Company Ad Container
+                  </div>
+                  <div className="text-2xl sm:text-4xl font-black text-white">
+                    {activePlayingGame?.title ?? 'IndiePulse Game'}
+                  </div>
+                  <p className="text-xs sm:text-sm text-slate-300 max-w-xl">
+                    Watch ad to continue with your current score ({gameScore}). Plug your company / ad-network tag or creative here.
+                  </p>
+                </div>
+
+                <div className="w-full max-w-4xl flex items-center justify-end">
+                  <button
+                    type="button"
+                    disabled={adSecondsLeft > 0}
+                    onClick={() => {
+                      setShowAdModal(false);
+                      setIsGameLost(false);
+                      setResumeCountdown(3);
+                    }}
+                    className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition ${
+                      adSecondsLeft > 0
+                        ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                        : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 cursor-pointer'
+                    }`}
+                  >
+                    {adSecondsLeft > 0 ? `Please wait (${adSecondsLeft}s)` : 'Resume Game Now'}
+                  </button>
+                </div>
+              </div>
+            )}
+
             {filteredGames.length === 0 ? (
               <div style={{ textAlign: 'left' }} className="p-4 sm:p-5 bg-slate-800/80 rounded-xl border border-slate-700/50 space-y-2 text-left w-full">
                 <div style={{ textAlign: 'left' }} className="text-sm font-bold text-white text-left w-full">
@@ -411,16 +792,17 @@ export default function YourActivityPage() {
                       </div>
                     </div>
 
-                    {/* Equal 4-column single-line action row: all 4 buttons fit inside card on mobile & laptop */}
+                    {/* Equal 4-column single-line action row: Play (larger text), Like, Favorite, Remove */}
                     <div className="grid grid-cols-4 gap-1 pt-0.5 w-full">
-                      <Link
-                        href={game.playUrl}
+                      <button
+                        type="button"
+                        onClick={() => handleLaunchGameInBrowser(game)}
                         style={{ width: '100%', minWidth: 0, maxWidth: '100%' }}
-                        className="inline-flex items-center justify-center gap-0.5 px-1 py-1 rounded-md bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-300 text-[9.5px] sm:text-xs font-bold transition whitespace-nowrap truncate"
+                        className="inline-flex items-center justify-center gap-0.5 px-1 py-1 rounded-md bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/50 text-emerald-300 text-xs sm:text-sm font-extrabold transition cursor-pointer whitespace-nowrap truncate"
                       >
                         <span>▶</span>
-                        <span className="truncate">Play Now</span>
-                      </Link>
+                        <span className="truncate">Play</span>
+                      </button>
 
                       <button
                         type="button"
