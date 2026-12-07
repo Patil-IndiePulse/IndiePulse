@@ -363,7 +363,7 @@ export default function YourActivityPage() {
     };
   }, [syncLiveGamesFromStorage, syncLiveGamesFromDatabase]);
 
-  // Listen for postMessage score / lose events from embedded games (no auto-score before play)
+  // Listen for real game score / lose events via postMessage or Escape to exit fullscreen game
   useEffect(() => {
     if (!activePlayingGame) return;
     const onGameMessage = (event: MessageEvent) => {
@@ -372,16 +372,26 @@ export default function YourActivityPage() {
       if (typeof data.score === 'number' && !Number.isNaN(data.score)) {
         setGameScore(data.score);
       }
-      if (data.type === 'GAME_OVER' || data.gameOver === true || data.lost === true) {
+      if (data.type === 'GAME_OVER' || data.gameOver === true || data.lost === true || data.out === true) {
         if (typeof data.score === 'number' && !Number.isNaN(data.score)) {
           setGameScore(data.score);
         }
         setIsGameLost(true);
       }
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActivePlayingGame(null);
+        setIsGameLost(false);
+        setShowAdModal(false);
+        setResumeCountdown(null);
+      }
+    };
     window.addEventListener('message', onGameMessage);
+    window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('message', onGameMessage);
+      window.removeEventListener('keydown', onKeyDown);
       if (scoreIntervalRef.current) {
         clearInterval(scoreIntervalRef.current);
         scoreIntervalRef.current = null;
@@ -816,41 +826,17 @@ export default function YourActivityPage() {
     >
       <div className="absolute top-0 left-1/4 w-80 h-80 bg-pink-600/15 rounded-full blur-[100px] pointer-events-none"></div>
 
-      {/* Large-Screen Browser Game Stage (Opens directly in browser on Play click) */}
+      {/* Pure Full-Screen Browser Game Stage (No top/bottom extra bars; Continue shown only when lost) */}
       {activePlayingGame && (
-        <div className="fixed inset-0 z-40 bg-[#050310] flex flex-col justify-between p-3 sm:p-6 text-white">
-          {/* Top Browser Player Bar */}
-          <div className="w-full max-w-5xl mx-auto flex items-center justify-between gap-2 pb-2 border-b border-slate-800/90">
-            <div className="text-left min-w-0">
-              <div className="text-sm sm:text-lg font-black text-white truncate">
-                {activePlayingGame.title}
-              </div>
-              <div className="text-[11px] sm:text-xs text-emerald-300 truncate">
-                Browser Player • Auto {detectedMode === 'vertical' ? 'Vertical (Portrait)' : 'Horizontal (Landscape)'}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="px-3 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs sm:text-sm font-extrabold text-amber-300">
-                Score: {gameScore}
-              </span>
-              <button
-                type="button"
-                onClick={handleCloseBrowserGame}
-                className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs sm:text-sm font-bold text-white cursor-pointer"
-              >
-                ✕ Close
-              </button>
-            </div>
-          </div>
-
-          {/* Large Browser Game Canvas / Frame (Auto Horizontal or Vertical) */}
+        <div
+          key={gameRunKey}
+          className="fixed inset-0 z-40 w-screen h-screen bg-[#050310] flex items-center justify-center overflow-hidden"
+        >
           <div
-            key={gameRunKey}
-            className={`relative my-2 mx-auto bg-gradient-to-br from-indigo-950/90 via-slate-900 to-purple-950/90 border border-pink-500/40 rounded-2xl overflow-hidden flex flex-col items-center justify-center p-4 shadow-2xl ${
+            className={`relative bg-[#050310] overflow-hidden flex items-center justify-center ${
               detectedMode === 'vertical'
-                ? 'w-full max-w-md h-[74vh]'
-                : 'w-full max-w-5xl h-[70vh]'
+                ? 'w-full h-full max-w-md mx-auto'
+                : 'w-full h-full'
             }`}
           >
             {resumeCountdown !== null ? (
@@ -864,7 +850,7 @@ export default function YourActivityPage() {
                 </div>
               </div>
             ) : isGameLost ? (
-              <div className="text-center space-y-4 px-5 py-6 rounded-2xl bg-slate-950/90 border border-pink-500/40 max-w-sm w-full">
+              <div className="text-center space-y-4 px-5 py-6 rounded-2xl bg-slate-950/95 border border-pink-500/40 max-w-sm w-full mx-4">
                 <div className="text-sm sm:text-base font-black uppercase tracking-wider text-rose-400">
                   Oops! Game Over
                 </div>
@@ -883,40 +869,19 @@ export default function YourActivityPage() {
               <iframe
                 src={activePlayingGame.embedUrl}
                 title={activePlayingGame.title}
-                className="w-full h-full border-0 rounded-xl"
+                className="w-full h-full border-0"
                 allowFullScreen
               />
             ) : (
-              <div className="text-center space-y-3 px-4">
-                <div className="text-xs sm:text-sm font-semibold text-pink-300">
-                  {activePlayingGame.genre} • {activePlayingGame.developer}
-                </div>
+              <div className="w-full h-full flex flex-col items-center justify-center text-center space-y-2 px-4">
                 <div className="text-lg sm:text-2xl font-black text-white">
-                  {activePlayingGame.title} ({detectedMode})
+                  {activePlayingGame.title}
                 </div>
-                <div className="text-xs sm:text-sm text-slate-300">
-                  Score: <strong className="text-amber-300">{gameScore}</strong>
+                <div className="text-xs sm:text-sm text-slate-400">
+                  {detectedMode} mode
                 </div>
               </div>
             )}
-          </div>
-
-          {/* Bottom Controls: User action / Out trigger (No automatic pre-play score) */}
-          <div className="w-full max-w-5xl mx-auto flex items-center justify-between gap-2 pt-2 border-t border-slate-800/90">
-            <button
-              type="button"
-              onClick={() => setGameScore((s) => s + 50)}
-              className="px-3.5 py-2 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-500/40 text-indigo-200 text-xs sm:text-sm font-bold cursor-pointer"
-            >
-              +50 Score
-            </button>
-            <button
-              type="button"
-              onClick={handleTriggerGameLose}
-              className="px-3.5 py-2 rounded-xl bg-rose-600/25 hover:bg-rose-600/40 border border-rose-500/40 text-rose-200 text-xs sm:text-sm font-bold cursor-pointer"
-            >
-              Out / Game Over
-            </button>
           </div>
         </div>
       )}
