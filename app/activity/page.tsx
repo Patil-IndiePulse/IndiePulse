@@ -72,6 +72,8 @@ export default function YourActivityPage() {
   const [resumeCountdown, setResumeCountdown] = useState<number | null>(null);
   const [gameRunKey, setGameRunKey] = useState<number>(1);
   const scoreIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const gameCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const playerJumpRef = useRef<(() => void) | null>(null);
 
   const detectGameOrientation = useCallback((game: ActivityGameItem): 'horizontal' | 'vertical' => {
     if (game.orientation === 'vertical') return 'vertical';
@@ -385,6 +387,8 @@ export default function YourActivityPage() {
         setIsGameLost(false);
         setShowAdModal(false);
         setResumeCountdown(null);
+      } else if (e.code === 'Space' || e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+        playerJumpRef.current?.();
       }
     };
     window.addEventListener('message', onGameMessage);
@@ -398,6 +402,136 @@ export default function YourActivityPage() {
       }
     };
   }, [activePlayingGame]);
+
+  // Live HTML5 Canvas game loop when playing an in-browser game without external embedUrl
+  useEffect(() => {
+    if (!activePlayingGame || activePlayingGame.embedUrl || isGameLost || showAdModal || resumeCountdown !== null) {
+      return;
+    }
+    const canvas = gameCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let animId = 0;
+    let lastTime = performance.now();
+    let elapsed = 0;
+    let playerY = 0;
+    let playerVy = 0;
+    const gravity = 2400;
+    const jumpImpulse = -860;
+    let obstacleX = 1.15;
+    let obstacleSpeed = 0.62;
+    let localScore = gameScore;
+
+    const triggerJump = () => {
+      if (playerY >= -1) {
+        playerVy = jumpImpulse;
+      }
+    };
+    playerJumpRef.current = triggerJump;
+
+    const resizeCanvas = () => {
+      const parent = canvas.parentElement;
+      if (!parent) return;
+      canvas.width = parent.clientWidth || window.innerWidth;
+      canvas.height = parent.clientHeight || window.innerHeight;
+    };
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+
+    const renderFrame = (now: number) => {
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+      elapsed += dt;
+
+      // Update jump physics
+      playerVy += gravity * dt;
+      playerY += playerVy * dt;
+      if (playerY > 0) {
+        playerY = 0;
+        playerVy = 0;
+      }
+
+      // Move obstacle & increment real gameplay score
+      obstacleSpeed = 0.62 + Math.min(elapsed * 0.025, 0.55);
+      obstacleX -= obstacleSpeed * dt;
+      localScore += Math.max(1, Math.floor(dt * 120));
+      setGameScore(localScore);
+
+      if (obstacleX < -0.12) {
+        obstacleX = 1.08 + Math.random() * 0.35;
+      }
+
+      const w = canvas.width;
+      const h = canvas.height;
+      const groundY = h * 0.78;
+      const playerSize = Math.max(36, Math.min(w, h) * 0.065);
+      const playerX = w * 0.2;
+      const currentPlayerY = groundY - playerSize + playerY * (h * 0.00028);
+
+      const obsW = Math.max(32, playerSize * 0.9);
+      const obsH = Math.max(38, playerSize * 1.15);
+      const obsScreenX = obstacleX * w;
+      const obsScreenY = groundY - obsH;
+
+      // Check real collision -> Lose / Out
+      const hitX = playerX + playerSize * 0.78 > obsScreenX && playerX + playerSize * 0.22 < obsScreenX + obsW;
+      const hitY = currentPlayerY + playerSize > obsScreenY + obsH * 0.2;
+      if (hitX && hitY) {
+        setGameScore(localScore);
+        setIsGameLost(true);
+        return;
+      }
+
+      // Clear & draw lively world
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+      bgGrad.addColorStop(0, '#09061d');
+      bgGrad.addColorStop(0.65, '#170c38');
+      bgGrad.addColorStop(1, '#070514');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Moving speed lines
+      ctx.strokeStyle = 'rgba(236, 72, 153, 0.22)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 6; i++) {
+        const laneY = h * (0.18 + i * 0.09);
+        const dashOffset = ((elapsed * 260 + i * 140) % (w + 120)) - 60;
+        ctx.beginPath();
+        ctx.moveTo(w - dashOffset, laneY);
+        ctx.lineTo(w - dashOffset + 55, laneY);
+        ctx.stroke();
+      }
+
+      // Ground track
+      ctx.fillStyle = '#1e1b4b';
+      ctx.fillRect(0, groundY, w, h - groundY);
+      ctx.fillStyle = '#ec4899';
+      ctx.fillRect(0, groundY, w, 3);
+
+      // Player runner
+      ctx.fillStyle = '#34d399';
+      ctx.beginPath();
+      ctx.roundRect(playerX, currentPlayerY, playerSize, playerSize, 10);
+      ctx.fill();
+
+      // Incoming obstacle
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath();
+      ctx.roundRect(obsScreenX, obsScreenY, obsW, obsH, 8);
+      ctx.fill();
+
+      animId = requestAnimationFrame(renderFrame);
+    };
+
+    animId = requestAnimationFrame(renderFrame);
+    return () => {
+      cancelAnimationFrame(animId);
+      window.removeEventListener('resize', resizeCanvas);
+      playerJumpRef.current = null;
+    };
+  }, [activePlayingGame, isGameLost, showAdModal, resumeCountdown, gameRunKey]);
 
   // Brief "No Ad" notice timer after clicking Continue, then auto-resume game with countdown
   useEffect(() => {
@@ -438,21 +572,10 @@ export default function YourActivityPage() {
     setGameRunKey((k) => k + 1);
   };
 
-  const handleTriggerGameLose = () => {
-    setIsGameLost(true);
-  };
-
   const handleContinueAfterLose = () => {
     // No company ad configured right now -> show "No Ad" notice then auto-resume game
     setAdSecondsLeft(2);
     setShowAdModal(true);
-  };
-
-  const handleCloseBrowserGame = () => {
-    setActivePlayingGame(null);
-    setIsGameLost(false);
-    setShowAdModal(false);
-    setResumeCountdown(null);
   };
 
   const showToast = (msg: string) => {
@@ -873,14 +996,11 @@ export default function YourActivityPage() {
                 allowFullScreen
               />
             ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center text-center space-y-2 px-4">
-                <div className="text-lg sm:text-2xl font-black text-white">
-                  {activePlayingGame.title}
-                </div>
-                <div className="text-xs sm:text-sm text-slate-400">
-                  {detectedMode} mode
-                </div>
-              </div>
+              <canvas
+                ref={gameCanvasRef}
+                onClick={() => playerJumpRef.current?.()}
+                className="w-full h-full block touch-none cursor-pointer"
+              />
             )}
           </div>
         </div>
