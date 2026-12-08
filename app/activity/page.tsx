@@ -55,6 +55,10 @@ const DISCOVER_GAME_STORAGE_KEYS = [
   'indiePulse_games_v1',
 ];
 
+const PAGE_STATE_STORAGE_KEY = 'indiePulse_activity_page_state_v1';
+const GAME_SCORES_STORAGE_KEY = 'indiePulse_game_scores_v1';
+const PLAY_HISTORY_STORAGE_KEY = 'indiePulse_play_history_v1';
+
 export default function YourActivityPage() {
   const [selectedView, setSelectedView] = useState<string | null>(null);
   const [likesFilter, setLikesFilter] = useState<'all' | 'liked' | 'favorites'>('all');
@@ -74,6 +78,7 @@ export default function YourActivityPage() {
   const scoreIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const gameCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const playerJumpRef = useRef<(() => void) | null>(null);
+  const gameStageRef = useRef<HTMLDivElement | null>(null);
 
   const detectGameOrientation = useCallback((game: ActivityGameItem): 'horizontal' | 'vertical' => {
     if (game.orientation === 'vertical') return 'vertical';
@@ -87,6 +92,141 @@ export default function YourActivityPage() {
     }
     return 'horizontal';
   }, []);
+
+  const resolveDeveloperGameSource = useCallback((game: ActivityGameItem): string => {
+    const candidate =
+      (typeof game.embedUrl === 'string' && game.embedUrl.trim()) ||
+      (typeof game.playUrl === 'string' && game.playUrl.trim()) ||
+      `/games/${encodeURIComponent(game.id)}`;
+    return candidate;
+  }, []);
+
+  const persistGameScoreAndHistory = useCallback((game: ActivityGameItem, scoreValue: number, status: 'played' | 'lost' | 'continued') => {
+    try {
+      const scoresRaw = localStorage.getItem(GAME_SCORES_STORAGE_KEY);
+      const scoresMap: Record<string, { lastScore: number; bestScore: number; updatedAt: string }> = scoresRaw
+        ? JSON.parse(scoresRaw)
+        : {};
+      const prevEntry = scoresMap[game.id];
+      const nextBest = Math.max(prevEntry?.bestScore ?? 0, scoreValue);
+      scoresMap[game.id] = {
+        lastScore: scoreValue,
+        bestScore: nextBest,
+        updatedAt: new Date().toISOString(),
+      };
+      localStorage.setItem(GAME_SCORES_STORAGE_KEY, JSON.stringify(scoresMap));
+
+      const historyRaw = localStorage.getItem(PLAY_HISTORY_STORAGE_KEY);
+      const historyList: any[] = historyRaw ? JSON.parse(historyRaw) : [];
+      const nextHistory = [
+        {
+          id: game.id,
+          title: game.title,
+          developer: game.developer,
+          score: scoreValue,
+          status,
+          playedAt: new Date().toISOString(),
+        },
+        ...historyList.filter((h) => h?.id !== game.id || h?.status !== status).slice(0, 49),
+      ];
+      localStorage.setItem(PLAY_HISTORY_STORAGE_KEY, JSON.stringify(nextHistory));
+    } catch {
+      // Safe score/history storage
+    }
+  }, []);
+
+  const persistPageData = useCallback(
+    async (override?: {
+      selectedView?: string | null;
+      likesFilter?: 'all' | 'liked' | 'favorites';
+      likesSearchQuery?: string;
+      activityGames?: ActivityGameItem[];
+    }) => {
+      const nextView = override?.selectedView !== undefined ? override.selectedView : selectedView;
+      const nextFilter = override?.likesFilter !== undefined ? override.likesFilter : likesFilter;
+      const nextQuery = override?.likesSearchQuery !== undefined ? override.likesSearchQuery : likesSearchQuery;
+      const nextGames = override?.activityGames !== undefined ? override.activityGames : activityGames;
+
+      try {
+        localStorage.setItem(
+          PAGE_STATE_STORAGE_KEY,
+          JSON.stringify({
+            selectedView: nextView,
+            likesFilter: nextFilter,
+            likesSearchQuery: nextQuery,
+            updatedAt: new Date().toISOString(),
+          })
+        );
+        localStorage.setItem('indiePulse_game_likes_favorites_v1', JSON.stringify(nextGames));
+        localStorage.setItem(
+          'indiePulse_liked_games_v1',
+          JSON.stringify(nextGames.filter((g) => g.liked))
+        );
+        localStorage.setItem(
+          'indiePulse_favorite_games_v1',
+          JSON.stringify(nextGames.filter((g) => g.favorite))
+        );
+      } catch {
+        // Safe page state storage
+      }
+
+      try {
+        await fetch('/api/account/activity', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            selectedView: nextView,
+            likesFilter: nextFilter,
+            likesSearchQuery: nextQuery,
+            games: nextGames,
+            likedGames: nextGames.filter((g) => g.liked),
+            favoriteGames: nextGames.filter((g) => g.favorite),
+            updatedAt: new Date().toISOString(),
+          }),
+        });
+      } catch {
+        // Safe offline fallback
+      }
+    },
+    [selectedView, likesFilter, likesSearchQuery, activityGames]
+  );
+
+  // Restore saved page UI state (view, filter, search query) on mount
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(PAGE_STATE_STORAGE_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw);
+      if (typeof saved?.selectedView === 'string' || saved?.selectedView === null) {
+        setSelectedView(saved.selectedView);
+      }
+      if (saved?.likesFilter === 'all' || saved?.likesFilter === 'liked' || saved?.likesFilter === 'favorites') {
+        setLikesFilter(saved.likesFilter);
+      }
+      if (typeof saved?.likesSearchQuery === 'string') {
+        setLikesSearchQuery(saved.likesSearchQuery);
+      }
+    } catch {
+      // Safe state restore
+    }
+  }, []);
+
+  // Auto-store page state whenever view, filter, or search changes
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        PAGE_STATE_STORAGE_KEY,
+        JSON.stringify({
+          selectedView,
+          likesFilter,
+          likesSearchQuery,
+          updatedAt: new Date().toISOString(),
+        })
+      );
+    } catch {
+      // Safe state save
+    }
+  }, [selectedView, likesFilter, likesSearchQuery]);
 
   const mergeDiscoverUploadedGames = useCallback((baseList: ActivityGameItem[]): ActivityGameItem[] => {
     const mapById = new Map<string, ActivityGameItem>();
@@ -117,6 +257,17 @@ export default function YourActivityPage() {
               ? 'horizontal'
               : 'auto';
 
+          const resolvedEmbed =
+            typeof item.embedUrl === 'string' && item.embedUrl.trim()
+              ? item.embedUrl.trim()
+              : typeof item.gameUrl === 'string' && item.gameUrl.trim()
+              ? item.gameUrl.trim()
+              : typeof item.url === 'string' && item.url.trim()
+              ? item.url.trim()
+              : typeof item.playUrl === 'string' && item.playUrl.trim()
+              ? item.playUrl.trim()
+              : existing?.embedUrl;
+
           mapById.set(id, {
             id,
             title: String(item.title ?? item.name ?? item.projectName ?? existing?.title ?? `Game ${idx + 1}`),
@@ -130,14 +281,7 @@ export default function YourActivityPage() {
                 ? item.playUrl
                 : `/games/${encodeURIComponent(id)}`,
             orientation: existing?.orientation ?? orient,
-            embedUrl:
-              typeof item.embedUrl === 'string' && item.embedUrl.trim()
-                ? item.embedUrl
-                : typeof item.gameUrl === 'string' && item.gameUrl.trim()
-                ? item.gameUrl
-                : typeof item.url === 'string' && item.url.trim()
-                ? item.url
-                : undefined,
+            embedUrl: resolvedEmbed,
           });
         });
       }
@@ -178,6 +322,8 @@ export default function YourActivityPage() {
               ? item.embedUrl
               : typeof item.gameUrl === 'string' && item.gameUrl.trim()
               ? item.gameUrl
+              : typeof item.url === 'string' && item.url.trim()
+              ? item.url
               : undefined,
         };
       });
@@ -365,7 +511,7 @@ export default function YourActivityPage() {
     };
   }, [syncLiveGamesFromStorage, syncLiveGamesFromDatabase]);
 
-  // Listen for real game score / lose events via postMessage or Escape to exit fullscreen game
+  // Listen for real developer game score / lose events via postMessage or Escape to exit fullscreen game
   useEffect(() => {
     if (!activePlayingGame) return;
     const onGameMessage = (event: MessageEvent) => {
@@ -373,16 +519,19 @@ export default function YourActivityPage() {
       if (!data || typeof data !== 'object') return;
       if (typeof data.score === 'number' && !Number.isNaN(data.score)) {
         setGameScore(data.score);
+        persistGameScoreAndHistory(activePlayingGame, data.score, 'played');
       }
       if (data.type === 'GAME_OVER' || data.gameOver === true || data.lost === true || data.out === true) {
-        if (typeof data.score === 'number' && !Number.isNaN(data.score)) {
-          setGameScore(data.score);
-        }
+        const finalScore =
+          typeof data.score === 'number' && !Number.isNaN(data.score) ? data.score : gameScore;
+        setGameScore(finalScore);
+        persistGameScoreAndHistory(activePlayingGame, finalScore, 'lost');
         setIsGameLost(true);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        persistGameScoreAndHistory(activePlayingGame, gameScore, 'played');
         setActivePlayingGame(null);
         setIsGameLost(false);
         setShowAdModal(false);
@@ -391,147 +540,26 @@ export default function YourActivityPage() {
         playerJumpRef.current?.();
       }
     };
+    const onResizeOrientation = () => {
+      if (!activePlayingGame.orientation || activePlayingGame.orientation === 'auto') {
+        setDetectedMode(
+          window.innerHeight > window.innerWidth ? 'vertical' : 'horizontal'
+        );
+      }
+    };
     window.addEventListener('message', onGameMessage);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onResizeOrientation);
     return () => {
       window.removeEventListener('message', onGameMessage);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onResizeOrientation);
       if (scoreIntervalRef.current) {
         clearInterval(scoreIntervalRef.current);
         scoreIntervalRef.current = null;
       }
     };
-  }, [activePlayingGame]);
-
-  // Live HTML5 Canvas game loop when playing an in-browser game without external embedUrl
-  useEffect(() => {
-    if (!activePlayingGame || activePlayingGame.embedUrl || isGameLost || showAdModal || resumeCountdown !== null) {
-      return;
-    }
-    const canvas = gameCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    let animId = 0;
-    let lastTime = performance.now();
-    let elapsed = 0;
-    let playerY = 0;
-    let playerVy = 0;
-    const gravity = 2400;
-    const jumpImpulse = -860;
-    let obstacleX = 1.15;
-    let obstacleSpeed = 0.62;
-    let localScore = gameScore;
-
-    const triggerJump = () => {
-      if (playerY >= -1) {
-        playerVy = jumpImpulse;
-      }
-    };
-    playerJumpRef.current = triggerJump;
-
-    const resizeCanvas = () => {
-      const parent = canvas.parentElement;
-      if (!parent) return;
-      canvas.width = parent.clientWidth || window.innerWidth;
-      canvas.height = parent.clientHeight || window.innerHeight;
-    };
-    resizeCanvas();
-    window.addEventListener('resize', resizeCanvas);
-
-    const renderFrame = (now: number) => {
-      const dt = Math.min((now - lastTime) / 1000, 0.05);
-      lastTime = now;
-      elapsed += dt;
-
-      // Update jump physics
-      playerVy += gravity * dt;
-      playerY += playerVy * dt;
-      if (playerY > 0) {
-        playerY = 0;
-        playerVy = 0;
-      }
-
-      // Move obstacle & increment real gameplay score
-      obstacleSpeed = 0.62 + Math.min(elapsed * 0.025, 0.55);
-      obstacleX -= obstacleSpeed * dt;
-      localScore += Math.max(1, Math.floor(dt * 120));
-      setGameScore(localScore);
-
-      if (obstacleX < -0.12) {
-        obstacleX = 1.08 + Math.random() * 0.35;
-      }
-
-      const w = canvas.width;
-      const h = canvas.height;
-      const groundY = h * 0.78;
-      const playerSize = Math.max(36, Math.min(w, h) * 0.065);
-      const playerX = w * 0.2;
-      const currentPlayerY = groundY - playerSize + playerY * (h * 0.00028);
-
-      const obsW = Math.max(32, playerSize * 0.9);
-      const obsH = Math.max(38, playerSize * 1.15);
-      const obsScreenX = obstacleX * w;
-      const obsScreenY = groundY - obsH;
-
-      // Check real collision -> Lose / Out
-      const hitX = playerX + playerSize * 0.78 > obsScreenX && playerX + playerSize * 0.22 < obsScreenX + obsW;
-      const hitY = currentPlayerY + playerSize > obsScreenY + obsH * 0.2;
-      if (hitX && hitY) {
-        setGameScore(localScore);
-        setIsGameLost(true);
-        return;
-      }
-
-      // Clear & draw lively world
-      const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-      bgGrad.addColorStop(0, '#09061d');
-      bgGrad.addColorStop(0.65, '#170c38');
-      bgGrad.addColorStop(1, '#070514');
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, w, h);
-
-      // Moving speed lines
-      ctx.strokeStyle = 'rgba(236, 72, 153, 0.22)';
-      ctx.lineWidth = 2;
-      for (let i = 0; i < 6; i++) {
-        const laneY = h * (0.18 + i * 0.09);
-        const dashOffset = ((elapsed * 260 + i * 140) % (w + 120)) - 60;
-        ctx.beginPath();
-        ctx.moveTo(w - dashOffset, laneY);
-        ctx.lineTo(w - dashOffset + 55, laneY);
-        ctx.stroke();
-      }
-
-      // Ground track
-      ctx.fillStyle = '#1e1b4b';
-      ctx.fillRect(0, groundY, w, h - groundY);
-      ctx.fillStyle = '#ec4899';
-      ctx.fillRect(0, groundY, w, 3);
-
-      // Player runner
-      ctx.fillStyle = '#34d399';
-      ctx.beginPath();
-      ctx.roundRect(playerX, currentPlayerY, playerSize, playerSize, 10);
-      ctx.fill();
-
-      // Incoming obstacle
-      ctx.fillStyle = '#f43f5e';
-      ctx.beginPath();
-      ctx.roundRect(obsScreenX, obsScreenY, obsW, obsH, 8);
-      ctx.fill();
-
-      animId = requestAnimationFrame(renderFrame);
-    };
-
-    animId = requestAnimationFrame(renderFrame);
-    return () => {
-      cancelAnimationFrame(animId);
-      window.removeEventListener('resize', resizeCanvas);
-      playerJumpRef.current = null;
-    };
-  }, [activePlayingGame, isGameLost, showAdModal, resumeCountdown, gameRunKey]);
+  }, [activePlayingGame, gameScore, persistGameScoreAndHistory]);
 
   // Brief "No Ad" notice timer after clicking Continue, then auto-resume game with countdown
   useEffect(() => {
@@ -548,7 +576,7 @@ export default function YourActivityPage() {
     return () => clearTimeout(timer);
   }, [showAdModal, adSecondsLeft]);
 
-  // Auto-resume same game after showing seconds countdown on the game screen
+  // Auto-resume same developer game after showing seconds countdown on the game screen
   useEffect(() => {
     if (resumeCountdown === null) return;
     if (resumeCountdown <= 0) {
@@ -570,9 +598,14 @@ export default function YourActivityPage() {
     setShowAdModal(false);
     setResumeCountdown(null);
     setGameRunKey((k) => k + 1);
+    persistGameScoreAndHistory(game, 0, 'played');
+    persistPageData({ activityGames });
   };
 
   const handleContinueAfterLose = () => {
+    if (activePlayingGame) {
+      persistGameScoreAndHistory(activePlayingGame, gameScore, 'continued');
+    }
     // No company ad configured right now -> show "No Ad" notice then auto-resume game
     setAdSecondsLeft(2);
     setShowAdModal(true);
@@ -949,9 +982,10 @@ export default function YourActivityPage() {
     >
       <div className="absolute top-0 left-1/4 w-80 h-80 bg-pink-600/15 rounded-full blur-[100px] pointer-events-none"></div>
 
-      {/* Pure Full-Screen Browser Game Stage (No top/bottom extra bars; Continue shown only when lost) */}
+      {/* Pure Full-Screen Developer Game Stage (No dummy game; plays developer-published game across any screen) */}
       {activePlayingGame && (
         <div
+          ref={gameStageRef}
           key={gameRunKey}
           className="fixed inset-0 z-40 w-screen h-screen bg-[#050310] flex items-center justify-center overflow-hidden"
         >
@@ -988,18 +1022,13 @@ export default function YourActivityPage() {
                   Continue
                 </button>
               </div>
-            ) : activePlayingGame.embedUrl ? (
-              <iframe
-                src={activePlayingGame.embedUrl}
-                title={activePlayingGame.title}
-                className="w-full h-full border-0"
-                allowFullScreen
-              />
             ) : (
-              <canvas
-                ref={gameCanvasRef}
-                onClick={() => playerJumpRef.current?.()}
-                className="w-full h-full block touch-none cursor-pointer"
+              <iframe
+                src={resolveDeveloperGameSource(activePlayingGame)}
+                title={activePlayingGame.title}
+                className="w-full h-full border-0 block"
+                allow="fullscreen; autoplay; gamepad"
+                allowFullScreen
               />
             )}
           </div>
