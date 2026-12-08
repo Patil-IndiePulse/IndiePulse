@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 
@@ -61,6 +61,83 @@ export default function IndiePulseEcoSystemPage() {
     }
     return name;
   };
+
+  // Sync Discover & uploaded games (with their links) into Your Activity (Game Likes & Favorites)
+  const syncGamesToYourActivity = useCallback((sourceGames: any[], currentName: string) => {
+    try {
+      const formattedDiscoverGames = sourceGames.map((g: any, idx: number) => {
+        const id = String(g?.id ?? g?.slug ?? g?.title ?? `eco_game_${idx}`);
+        const validExternalLink =
+          typeof g?.link === 'string' && g.link.trim() && g.link.trim() !== '#'
+            ? g.link.trim()
+            : typeof g?.playUrl === 'string' && g.playUrl.trim()
+            ? g.playUrl.trim()
+            : typeof g?.embedUrl === 'string' && g.embedUrl.trim()
+            ? g.embedUrl.trim()
+            : `/games/${encodeURIComponent(id)}`;
+
+        return {
+          id,
+          title: String(g?.title ?? g?.name ?? `Game ${idx + 1}`),
+          genre: String(g?.genre ?? 'Discover Game'),
+          developer: String(g?.creator ?? g?.developer ?? currentName ?? 'IndiePulse Creator'),
+          timestamp: 'Discover & Game Project • Game',
+          liked: Boolean(g?.liked),
+          favorite: Boolean(g?.favorite),
+          isDiscoverProject: true,
+          link: validExternalLink,
+          playUrl: validExternalLink,
+          embedUrl: validExternalLink,
+        };
+      });
+
+      localStorage.setItem('indiePulse_discover_games_v1', JSON.stringify(formattedDiscoverGames));
+      localStorage.setItem('indiePulse_game_projects_v1', JSON.stringify(formattedDiscoverGames));
+
+      let existingActivityGames: any[] = [];
+      const rawActivity = localStorage.getItem('indiePulse_game_likes_favorites_v1');
+      if (rawActivity) {
+        try {
+          const parsedAct = JSON.parse(rawActivity);
+          if (Array.isArray(parsedAct)) {
+            existingActivityGames = parsedAct;
+          }
+        } catch {
+          existingActivityGames = [];
+        }
+      }
+
+      const activityMap = new Map<string, any>();
+      existingActivityGames.forEach((item: any, idx: number) => {
+        const k = String(item?.id ?? item?.slug ?? item?.title ?? `act_${idx}`);
+        activityMap.set(k, item);
+      });
+
+      formattedDiscoverGames.forEach((dg) => {
+        const prev = activityMap.get(dg.id);
+        activityMap.set(dg.id, {
+          ...prev,
+          ...dg,
+          liked: prev ? Boolean(prev.liked) : dg.liked,
+          favorite: prev ? Boolean(prev.favorite) : dg.favorite,
+          isDiscoverProject: true,
+          link: dg.link,
+          playUrl: dg.playUrl,
+          embedUrl: dg.embedUrl,
+        });
+      });
+
+      const mergedActivity = Array.from(activityMap.values());
+      localStorage.setItem('indiePulse_game_likes_favorites_v1', JSON.stringify(mergedActivity));
+
+      window.dispatchEvent(new CustomEvent('indiepulse:discover-games-updated', { detail: formattedDiscoverGames }));
+      window.dispatchEvent(new CustomEvent('indiepulse:game-projects-updated', { detail: formattedDiscoverGames }));
+      window.dispatchEvent(new CustomEvent('indiepulse:game-likes-updated', { detail: mergedActivity }));
+      window.dispatchEvent(new Event('storage'));
+    } catch (e) {
+      console.error('Failed to sync games to Your Activity', e);
+    }
+  }, []);
 
   // Load submitted games, collaboration requests, synced DP & Name, playtest requests, and playtest feedbacks from localStorage automatically on page load
   useEffect(() => {
@@ -151,6 +228,11 @@ export default function IndiePulseEcoSystemPage() {
       window.removeEventListener('focus', loadSyncedProfile);
     };
   }, []);
+
+  // Automatically keep Your Activity -> Game Likes & Favorites synced with gamesList & search
+  useEffect(() => {
+    syncGamesToYourActivity(gamesList, syncedProfileName);
+  }, [gamesList, syncedProfileName, syncGamesToYourActivity]);
 
   const handleFeedbackSubmit = (reqId: string) => {
     const cleanText = feedbackText.trim();
@@ -248,10 +330,17 @@ export default function IndiePulseEcoSystemPage() {
       <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-pink-600/15 rounded-full blur-3xl pointer-events-none"></div>
 
       {/* Top Header Badge */}
-      <div className="w-full flex items-center justify-center mb-4 relative z-10">
+      <div className="w-full flex items-center justify-center gap-2 mb-4 relative z-10 flex-wrap">
         <span className="text-[11px] font-black tracking-widest text-pink-400 uppercase bg-slate-900/90 px-4 py-2 rounded-full border border-slate-800 shadow-md">
           🎮 INDIEPULSE ECOSYSTEM
         </span>
+        <Link
+          href="/activity"
+          onClick={() => syncGamesToYourActivity(gamesList, syncedProfileName)}
+          className="text-[11px] font-bold text-emerald-300 hover:text-emerald-200 bg-slate-900/90 px-3.5 py-2 rounded-full border border-emerald-500/40 shadow-md"
+        >
+          Your Activity →
+        </Link>
       </div>
 
       {/* ========================================================= */}
