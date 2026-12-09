@@ -16,15 +16,6 @@ interface ActivityGameItem {
   embedUrl?: string;
 }
 
-interface ActivityReviewItem {
-  id: string;
-  gameTitle: string;
-  rating: number;
-  reviewText: string;
-  source?: string;
-  updatedAt: string;
-}
-
 const DEFAULT_ACTIVITY_GAMES: ActivityGameItem[] = [
   {
     id: 'cyber-nexus-rpg',
@@ -50,17 +41,6 @@ const DEFAULT_ACTIVITY_GAMES: ActivityGameItem[] = [
   },
 ];
 
-const DEFAULT_ACTIVITY_REVIEWS: ActivityReviewItem[] = [
-  {
-    id: 'quantum-runner-3d-default',
-    gameTitle: 'Quantum Runner 3D',
-    rating: 5,
-    reviewText: 'Absolute masterpiece of indie arcade design!',
-    source: 'Game Review',
-    updatedAt: 'Saved Review',
-  },
-];
-
 const GAME_ACTIVITY_STORAGE_KEYS = [
   'indiePulse_game_likes_favorites_v1',
   'indiePulse_liked_games_v1',
@@ -78,7 +58,6 @@ const DISCOVER_GAME_STORAGE_KEYS = [
 const PAGE_STATE_STORAGE_KEY = 'indiePulse_activity_page_state_v1';
 const GAME_SCORES_STORAGE_KEY = 'indiePulse_game_scores_v1';
 const PLAY_HISTORY_STORAGE_KEY = 'indiePulse_play_history_v1';
-const GAME_REVIEWS_STORAGE_KEY = 'indiePulse_user_reviews_v1';
 
 export default function YourActivityPage() {
   const [selectedView, setSelectedView] = useState<string | null>(null);
@@ -86,14 +65,6 @@ export default function YourActivityPage() {
   const [likesSearchQuery, setLikesSearchQuery] = useState('');
   const [activityGames, setActivityGames] = useState<ActivityGameItem[]>(DEFAULT_ACTIVITY_GAMES);
   const [liveStatusMessage, setLiveStatusMessage] = useState('');
-
-  // Reviews & Ratings states
-  const [userReviews, setUserReviews] = useState<ActivityReviewItem[]>(DEFAULT_ACTIVITY_REVIEWS);
-  const [reviewGameTitle, setReviewGameTitle] = useState('');
-  const [reviewRating, setReviewRating] = useState<number>(5);
-  const [reviewComment, setReviewComment] = useState('');
-  const [reviewSearchQuery, setReviewSearchQuery] = useState('');
-  const [reviewStarFilter, setReviewStarFilter] = useState<'all' | '5' | '4' | 'low'>('all');
 
   // Full-browser game player, lose screen with score, "No Ad" notice & auto-resume states
   const [activePlayingGame, setActivePlayingGame] = useState<ActivityGameItem | null>(null);
@@ -170,13 +141,11 @@ export default function YourActivityPage() {
       likesFilter?: 'all' | 'liked' | 'favorites';
       likesSearchQuery?: string;
       activityGames?: ActivityGameItem[];
-      reviews?: ActivityReviewItem[];
     }) => {
       const nextView = override?.selectedView !== undefined ? override.selectedView : selectedView;
       const nextFilter = override?.likesFilter !== undefined ? override.likesFilter : likesFilter;
       const nextQuery = override?.likesSearchQuery !== undefined ? override.likesSearchQuery : likesSearchQuery;
       const nextGames = override?.activityGames !== undefined ? override.activityGames : activityGames;
-      const nextReviews = override?.reviews !== undefined ? override.reviews : userReviews;
 
       try {
         localStorage.setItem(
@@ -188,7 +157,6 @@ export default function YourActivityPage() {
             updatedAt: new Date().toISOString(),
           })
         );
-        localStorage.setItem(GAME_REVIEWS_STORAGE_KEY, JSON.stringify(nextReviews));
         localStorage.setItem('indiePulse_game_likes_favorites_v1', JSON.stringify(nextGames));
         localStorage.setItem(
           'indiePulse_liked_games_v1',
@@ -211,7 +179,6 @@ export default function YourActivityPage() {
             likesFilter: nextFilter,
             likesSearchQuery: nextQuery,
             games: nextGames,
-            reviews: nextReviews,
             likedGames: nextGames.filter((g) => g.liked),
             favoriteGames: nextGames.filter((g) => g.favorite),
             updatedAt: new Date().toISOString(),
@@ -221,61 +188,8 @@ export default function YourActivityPage() {
         // Safe offline fallback
       }
     },
-    [selectedView, likesFilter, likesSearchQuery, activityGames, userReviews]
+    [selectedView, likesFilter, likesSearchQuery, activityGames]
   );
-
-  // Sync saved reviews + playtest feedbacks into Reviews & Ratings
-  const syncReviewsAndPlaytestFeedbacks = useCallback(() => {
-    try {
-      const mapById = new Map<string, ActivityReviewItem>();
-      DEFAULT_ACTIVITY_REVIEWS.forEach((r) => mapById.set(r.id, r));
-
-      const savedUserReviewsRaw = localStorage.getItem(GAME_REVIEWS_STORAGE_KEY);
-      if (savedUserReviewsRaw) {
-        const parsedUser = JSON.parse(savedUserReviewsRaw);
-        if (Array.isArray(parsedUser)) {
-          parsedUser.forEach((item: any, idx: number) => {
-            if (!item) return;
-            const id = String(item.id ?? `user_rev_${idx}`);
-            mapById.set(id, {
-              id,
-              gameTitle: String(item.gameTitle ?? item.title ?? 'Indie Game'),
-              rating: Math.min(5, Math.max(1, Number(item.rating ?? 5))),
-              reviewText: String(item.reviewText ?? item.comment ?? ''),
-              source: String(item.source ?? 'Your Review'),
-              updatedAt: String(item.updatedAt ?? 'Just now'),
-            });
-          });
-        }
-      }
-
-      const playtestRaw = localStorage.getItem('indiePulse_playtest_feedbacks');
-      if (playtestRaw) {
-        const parsedPlaytest = JSON.parse(playtestRaw);
-        if (parsedPlaytest && typeof parsedPlaytest === 'object') {
-          Object.entries(parsedPlaytest).forEach(([reqId, list]) => {
-            if (!Array.isArray(list)) return;
-            list.forEach((fb: any, idx: number) => {
-              if (!fb) return;
-              const fbId = `playtest_${reqId}_${String(fb.id ?? idx)}`;
-              mapById.set(fbId, {
-                id: fbId,
-                gameTitle: String(fb.gameTitle ?? `Playtest #${reqId}`),
-                rating: Math.min(5, Math.max(1, Number(fb.rating ?? 5))),
-                reviewText: String(fb.comment ?? fb.reviewText ?? ''),
-                source: `Playtest Feedback (${String(fb.tester ?? 'Tester')})`,
-                updatedAt: String(fb.time ?? 'Recently'),
-              });
-            });
-          });
-        }
-      }
-
-      setUserReviews(Array.from(mapById.values()));
-    } catch {
-      // Safe reviews sync
-    }
-  }, []);
 
   // Restore saved page UI state (view, filter, search query) on mount
   useEffect(() => {
@@ -295,8 +209,7 @@ export default function YourActivityPage() {
     } catch {
       // Safe state restore
     }
-    syncReviewsAndPlaytestFeedbacks();
-  }, [syncReviewsAndPlaytestFeedbacks]);
+  }, []);
 
   // Auto-store page state whenever view, filter, or search changes
   useEffect(() => {
@@ -581,11 +494,7 @@ export default function YourActivityPage() {
   useEffect(() => {
     syncLiveGamesFromStorage();
     syncLiveGamesFromDatabase();
-    syncReviewsAndPlaytestFeedbacks();
-    const handleCustomSync = () => {
-      syncLiveGamesFromStorage();
-      syncReviewsAndPlaytestFeedbacks();
-    };
+    const handleCustomSync = () => syncLiveGamesFromStorage();
     window.addEventListener('storage', handleCustomSync);
     window.addEventListener('focus', handleCustomSync);
     window.addEventListener('indiepulse:game-likes-updated', handleCustomSync);
@@ -600,7 +509,7 @@ export default function YourActivityPage() {
       window.removeEventListener('indiepulse:discover-games-updated', handleCustomSync);
       window.removeEventListener('indiepulse:game-projects-updated', handleCustomSync);
     };
-  }, [syncLiveGamesFromStorage, syncLiveGamesFromDatabase, syncReviewsAndPlaytestFeedbacks]);
+  }, [syncLiveGamesFromStorage, syncLiveGamesFromDatabase]);
 
   // Listen for real developer game score / lose events via postMessage or Escape to exit fullscreen game
   useEffect(() => {
@@ -709,37 +618,6 @@ export default function YourActivityPage() {
     }, 2400);
   };
 
-  const handleAddReview = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanTitle = reviewGameTitle.trim();
-    const cleanComment = reviewComment.trim();
-    if (!cleanTitle || !cleanComment) return;
-
-    const newItem: ActivityReviewItem = {
-      id: `rev_${Date.now()}`,
-      gameTitle: cleanTitle,
-      rating: reviewRating,
-      reviewText: cleanComment,
-      source: 'Your Review',
-      updatedAt: 'Saved just now',
-    };
-
-    const nextReviews = [newItem, ...userReviews];
-    setUserReviews(nextReviews);
-    setReviewGameTitle('');
-    setReviewComment('');
-    setReviewRating(5);
-    persistPageData({ reviews: nextReviews });
-    showToast(`Saved ${reviewRating}★ review for ${cleanTitle}`);
-  };
-
-  const handleDeleteReview = (reviewId: string) => {
-    const nextReviews = userReviews.filter((r) => r.id !== reviewId);
-    setUserReviews(nextReviews);
-    persistPageData({ reviews: nextReviews });
-    showToast('Removed review');
-  };
-
   const handleToggleLike = (gameId: string) => {
     const nextGames = activityGames
       .map((game) => {
@@ -796,25 +674,6 @@ export default function YourActivityPage() {
 
   const totalLikedCount = activityGames.filter((g) => g.liked).length;
   const totalFavoritesCount = activityGames.filter((g) => g.favorite).length;
-
-  const averageRating =
-    userReviews.length > 0
-      ? (userReviews.reduce((acc, item) => acc + item.rating, 0) / userReviews.length).toFixed(1)
-      : '0.0';
-
-  const filteredReviews = userReviews.filter((item) => {
-    if (reviewStarFilter === '5' && item.rating !== 5) return false;
-    if (reviewStarFilter === '4' && item.rating !== 4) return false;
-    if (reviewStarFilter === 'low' && item.rating > 3) return false;
-    if (reviewSearchQuery.trim()) {
-      const q = reviewSearchQuery.trim().toLowerCase();
-      const matchGame = item.gameTitle.toLowerCase().includes(q);
-      const matchText = item.reviewText.toLowerCase().includes(q);
-      const matchSource = (item.source ?? '').toLowerCase().includes(q);
-      if (!matchGame && !matchText && !matchSource) return false;
-    }
-    return true;
-  });
 
   const filteredGames = activityGames.filter((game) => {
     if (likesFilter === 'liked' && !game.liked) return false;
@@ -1009,161 +868,16 @@ export default function YourActivityPage() {
         );
       case 'reviews':
         return (
-          <div style={{ textAlign: 'left' }} className="text-left space-y-4 w-full">
-            <div className="flex items-center justify-between gap-2 w-full flex-wrap">
-              <div className="text-left">
-                <h2 style={{ textAlign: 'left' }} className="text-lg sm:text-xl font-bold text-white text-left">
-                  Reviews & Ratings
-                </h2>
-                <p style={{ textAlign: 'left' }} className="text-xs text-slate-400 text-left">
-                  Total Reviews: <strong className="text-amber-300">{userReviews.length}</strong> • Avg Rating:{' '}
-                  <strong className="text-emerald-300">{averageRating} ★</strong>
-                </p>
-              </div>
-              <Link
-                href="/discover"
-                className="px-2.5 py-1 rounded-md bg-purple-600/25 hover:bg-purple-600/40 border border-purple-500/50 text-purple-200 text-[10px] sm:text-xs font-bold shrink-0 whitespace-nowrap"
-              >
-                Browse Games →
-              </Link>
-            </div>
-
-            {liveStatusMessage && (
-              <div style={{ textAlign: 'left' }} className="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs font-semibold text-amber-200 text-left w-full">
-                {liveStatusMessage}
-              </div>
-            )}
-
-            {/* Add New Review & Rating Form */}
-            <form onSubmit={handleAddReview} className="p-3.5 bg-slate-800/80 rounded-xl border border-slate-700/60 space-y-2.5 w-full text-left">
-              <div className="flex items-center justify-between gap-2 w-full">
-                <span className="text-xs font-bold text-white">Rate & Review a Game</span>
-                <div className="flex items-center gap-1">
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <button
-                      key={star}
-                      type="button"
-                      onClick={() => setReviewRating(star)}
-                      className={`text-base leading-none cursor-pointer ${
-                        reviewRating >= star ? 'text-amber-400' : 'text-slate-600'
-                      }`}
-                      aria-label={`Rate ${star} stars`}
-                    >
-                      ★
-                    </button>
-                  ))}
-                  <span className="text-[11px] font-bold text-amber-300 ml-1">{reviewRating}/5</span>
-                </div>
-              </div>
-
-              <input
-                type="text"
-                list="indiepulse-review-games-list"
-                value={reviewGameTitle}
-                onChange={(e) => setReviewGameTitle(e.target.value)}
-                placeholder="Game name (e.g. Cyber Nexus // RPG)..."
-                style={{ textAlign: 'left' }}
-                className="w-full bg-[#070514] border border-slate-700/80 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white text-left focus:outline-none"
-                required
-              />
-              <datalist id="indiepulse-review-games-list">
-                {activityGames.map((g) => (
-                  <option key={g.id} value={g.title} />
-                ))}
-              </datalist>
-
-              <textarea
-                rows={2}
-                value={reviewComment}
-                onChange={(e) => setReviewComment(e.target.value)}
-                placeholder="Write your game review, gameplay feedback, or rating note..."
-                style={{ textAlign: 'left' }}
-                className="w-full bg-[#070514] border border-slate-700/80 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white text-left focus:outline-none resize-none"
-                required
-              />
-
-              <button
-                type="submit"
-                className="w-full py-2 rounded-xl bg-gradient-to-r from-amber-500 to-pink-600 hover:from-amber-400 hover:to-pink-500 text-slate-950 font-extrabold text-xs cursor-pointer transition"
-              >
-                Save Review & Rating ★
-              </button>
-            </form>
-
-            {/* Search & Star Filter */}
-            <div className="space-y-2 w-full">
-              <input
-                type="text"
-                value={reviewSearchQuery}
-                onChange={(e) => setReviewSearchQuery(e.target.value)}
-                placeholder="Search reviews by game or text..."
-                style={{ textAlign: 'left' }}
-                className="w-full bg-[#070514] border border-slate-700/80 focus:border-pink-500 rounded-xl px-3 py-2 text-xs text-white text-left focus:outline-none"
-              />
-              <div className="grid grid-cols-4 gap-1 w-full">
-                {[
-                  { key: 'all', label: 'All' },
-                  { key: '5', label: '5★' },
-                  { key: '4', label: '4★' },
-                  { key: 'low', label: '≤3★' },
-                ].map((tab) => (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    onClick={() => setReviewStarFilter(tab.key as 'all' | '5' | '4' | 'low')}
-                    className={`px-2 py-1 rounded-md text-[10px] sm:text-xs font-bold border transition cursor-pointer whitespace-nowrap text-center ${
-                      reviewStarFilter === tab.key
-                        ? 'bg-amber-500/25 border-amber-400 text-amber-200'
-                        : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Saved Reviews List */}
+          <div style={{ textAlign: 'left' }} className="text-left w-full">
+            <h2 style={{ textAlign: 'left' }} className="text-xl font-bold text-white mb-4 text-left w-full">Reviews & Ratings</h2>
             <div style={{ textAlign: 'left' }} className="space-y-3 text-left w-full">
-              {filteredReviews.length === 0 ? (
-                <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-xs text-slate-400">
-                  No reviews match your filter.
+              <div style={{ textAlign: 'left' }} className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left w-full">
+                <div className="flex justify-between items-center mb-1 text-left w-full">
+                  <span style={{ textAlign: 'left' }} className="text-sm font-bold text-white text-left">Quantum Runner 3D</span>
+                  <span className="text-xs">⭐️⭐️⭐️⭐️⭐️</span>
                 </div>
-              ) : (
-                filteredReviews.map((item) => (
-                  <div
-                    key={item.id}
-                    style={{ textAlign: 'left' }}
-                    className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left w-full space-y-1.5"
-                  >
-                    <div className="flex justify-between items-center gap-2 text-left w-full">
-                      <span style={{ textAlign: 'left' }} className="text-sm font-bold text-white text-left">
-                        {item.gameTitle}
-                      </span>
-                      <span className="text-xs text-amber-400 font-bold shrink-0">
-                        {'★'.repeat(item.rating)}{'☆'.repeat(5 - item.rating)} ({item.rating}/5)
-                      </span>
-                    </div>
-                    <p style={{ textAlign: 'left' }} className="text-xs text-slate-300 text-left">
-                      "{item.reviewText}"
-                    </p>
-                    <div className="flex items-center justify-between pt-1 text-[10px] text-slate-400 w-full">
-                      <span>
-                        {item.source ?? 'Review'} • {item.updatedAt}
-                      </span>
-                      {item.id !== 'quantum-runner-3d-default' && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteReview(item.id)}
-                          className="text-rose-400 hover:text-rose-300 font-bold cursor-pointer"
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
+                <p style={{ textAlign: 'left' }} className="text-xs text-slate-300 text-left">"Absolute masterpiece of indie arcade design!"</p>
+              </div>
             </div>
           </div>
         );
