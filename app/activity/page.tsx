@@ -16,6 +16,16 @@ interface ActivityGameItem {
   embedUrl?: string;
 }
 
+interface ActivityReviewItem {
+  id: string;
+  gameTitle: string;
+  rating: number;
+  reviewText: string;
+  source?: string;
+  updatedAt: string;
+  isPlaytestSync?: boolean;
+}
+
 const DEFAULT_ACTIVITY_GAMES: ActivityGameItem[] = [
   {
     id: 'cyber-nexus-rpg',
@@ -41,6 +51,17 @@ const DEFAULT_ACTIVITY_GAMES: ActivityGameItem[] = [
   },
 ];
 
+const DEFAULT_ACTIVITY_REVIEWS: ActivityReviewItem[] = [
+  {
+    id: 'quantum-runner-3d-default',
+    gameTitle: 'Quantum Runner 3D',
+    rating: 5,
+    reviewText: 'Absolute masterpiece of indie arcade design!',
+    source: 'Game Review',
+    updatedAt: 'Saved Review',
+  },
+];
+
 const GAME_ACTIVITY_STORAGE_KEYS = [
   'indiePulse_game_likes_favorites_v1',
   'indiePulse_liked_games_v1',
@@ -55,9 +76,7 @@ const DISCOVER_GAME_STORAGE_KEYS = [
   'indiePulse_games_v1',
 ];
 
-const PAGE_STATE_STORAGE_KEY = 'indiePulse_activity_page_state_v1';
-const GAME_SCORES_STORAGE_KEY = 'indiePulse_game_scores_v1';
-const PLAY_HISTORY_STORAGE_KEY = 'indiePulse_play_history_v1';
+const GAME_REVIEWS_STORAGE_KEY = 'indiePulse_user_reviews_v1';
 
 export default function YourActivityPage() {
   const [selectedView, setSelectedView] = useState<string | null>(null);
@@ -65,6 +84,15 @@ export default function YourActivityPage() {
   const [likesSearchQuery, setLikesSearchQuery] = useState('');
   const [activityGames, setActivityGames] = useState<ActivityGameItem[]>(DEFAULT_ACTIVITY_GAMES);
   const [liveStatusMessage, setLiveStatusMessage] = useState('');
+
+  // Reviews & Ratings states
+  const [userReviews, setUserReviews] = useState<ActivityReviewItem[]>(DEFAULT_ACTIVITY_REVIEWS);
+  const [reviewGameTitle, setReviewGameTitle] = useState('');
+  const [reviewRating, setReviewRating] = useState<number>(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewSearchQuery, setReviewSearchQuery] = useState('');
+  const [reviewStarFilter, setReviewStarFilter] = useState<'all' | '5' | '4' | 'low'>('all');
+  const [editingReviewId, setEditingReviewId] = useState<string | null>(null);
 
   // Full-browser game player, lose screen with score, "No Ad" notice & auto-resume states
   const [activePlayingGame, setActivePlayingGame] = useState<ActivityGameItem | null>(null);
@@ -78,7 +106,6 @@ export default function YourActivityPage() {
   const scoreIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const gameCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const playerJumpRef = useRef<(() => void) | null>(null);
-  const gameStageRef = useRef<HTMLDivElement | null>(null);
 
   const detectGameOrientation = useCallback((game: ActivityGameItem): 'horizontal' | 'vertical' => {
     if (game.orientation === 'vertical') return 'vertical';
@@ -92,141 +119,6 @@ export default function YourActivityPage() {
     }
     return 'horizontal';
   }, []);
-
-  const resolveDeveloperGameSource = useCallback((game: ActivityGameItem): string => {
-    const candidate =
-      (typeof game.embedUrl === 'string' && game.embedUrl.trim()) ||
-      (typeof game.playUrl === 'string' && game.playUrl.trim()) ||
-      `/games/${encodeURIComponent(game.id)}`;
-    return candidate;
-  }, []);
-
-  const persistGameScoreAndHistory = useCallback((game: ActivityGameItem, scoreValue: number, status: 'played' | 'lost' | 'continued') => {
-    try {
-      const scoresRaw = localStorage.getItem(GAME_SCORES_STORAGE_KEY);
-      const scoresMap: Record<string, { lastScore: number; bestScore: number; updatedAt: string }> = scoresRaw
-        ? JSON.parse(scoresRaw)
-        : {};
-      const prevEntry = scoresMap[game.id];
-      const nextBest = Math.max(prevEntry?.bestScore ?? 0, scoreValue);
-      scoresMap[game.id] = {
-        lastScore: scoreValue,
-        bestScore: nextBest,
-        updatedAt: new Date().toISOString(),
-      };
-      localStorage.setItem(GAME_SCORES_STORAGE_KEY, JSON.stringify(scoresMap));
-
-      const historyRaw = localStorage.getItem(PLAY_HISTORY_STORAGE_KEY);
-      const historyList: any[] = historyRaw ? JSON.parse(historyRaw) : [];
-      const nextHistory = [
-        {
-          id: game.id,
-          title: game.title,
-          developer: game.developer,
-          score: scoreValue,
-          status,
-          playedAt: new Date().toISOString(),
-        },
-        ...historyList.filter((h) => h?.id !== game.id || h?.status !== status).slice(0, 49),
-      ];
-      localStorage.setItem(PLAY_HISTORY_STORAGE_KEY, JSON.stringify(nextHistory));
-    } catch {
-      // Safe score/history storage
-    }
-  }, []);
-
-  const persistPageData = useCallback(
-    async (override?: {
-      selectedView?: string | null;
-      likesFilter?: 'all' | 'liked' | 'favorites';
-      likesSearchQuery?: string;
-      activityGames?: ActivityGameItem[];
-    }) => {
-      const nextView = override?.selectedView !== undefined ? override.selectedView : selectedView;
-      const nextFilter = override?.likesFilter !== undefined ? override.likesFilter : likesFilter;
-      const nextQuery = override?.likesSearchQuery !== undefined ? override.likesSearchQuery : likesSearchQuery;
-      const nextGames = override?.activityGames !== undefined ? override.activityGames : activityGames;
-
-      try {
-        localStorage.setItem(
-          PAGE_STATE_STORAGE_KEY,
-          JSON.stringify({
-            selectedView: nextView,
-            likesFilter: nextFilter,
-            likesSearchQuery: nextQuery,
-            updatedAt: new Date().toISOString(),
-          })
-        );
-        localStorage.setItem('indiePulse_game_likes_favorites_v1', JSON.stringify(nextGames));
-        localStorage.setItem(
-          'indiePulse_liked_games_v1',
-          JSON.stringify(nextGames.filter((g) => g.liked))
-        );
-        localStorage.setItem(
-          'indiePulse_favorite_games_v1',
-          JSON.stringify(nextGames.filter((g) => g.favorite))
-        );
-      } catch {
-        // Safe page state storage
-      }
-
-      try {
-        await fetch('/api/account/activity', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            selectedView: nextView,
-            likesFilter: nextFilter,
-            likesSearchQuery: nextQuery,
-            games: nextGames,
-            likedGames: nextGames.filter((g) => g.liked),
-            favoriteGames: nextGames.filter((g) => g.favorite),
-            updatedAt: new Date().toISOString(),
-          }),
-        });
-      } catch {
-        // Safe offline fallback
-      }
-    },
-    [selectedView, likesFilter, likesSearchQuery, activityGames]
-  );
-
-  // Restore saved page UI state (view, filter, search query) on mount
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(PAGE_STATE_STORAGE_KEY);
-      if (!raw) return;
-      const saved = JSON.parse(raw);
-      if (typeof saved?.selectedView === 'string' || saved?.selectedView === null) {
-        setSelectedView(saved.selectedView);
-      }
-      if (saved?.likesFilter === 'all' || saved?.likesFilter === 'liked' || saved?.likesFilter === 'favorites') {
-        setLikesFilter(saved.likesFilter);
-      }
-      if (typeof saved?.likesSearchQuery === 'string') {
-        setLikesSearchQuery(saved.likesSearchQuery);
-      }
-    } catch {
-      // Safe state restore
-    }
-  }, []);
-
-  // Auto-store page state whenever view, filter, or search changes
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        PAGE_STATE_STORAGE_KEY,
-        JSON.stringify({
-          selectedView,
-          likesFilter,
-          likesSearchQuery,
-          updatedAt: new Date().toISOString(),
-        })
-      );
-    } catch {
-      // Safe state save
-    }
-  }, [selectedView, likesFilter, likesSearchQuery]);
 
   const mergeDiscoverUploadedGames = useCallback((baseList: ActivityGameItem[]): ActivityGameItem[] => {
     const mapById = new Map<string, ActivityGameItem>();
@@ -257,17 +149,6 @@ export default function YourActivityPage() {
               ? 'horizontal'
               : 'auto';
 
-          const resolvedEmbed =
-            typeof item.embedUrl === 'string' && item.embedUrl.trim()
-              ? item.embedUrl.trim()
-              : typeof item.gameUrl === 'string' && item.gameUrl.trim()
-              ? item.gameUrl.trim()
-              : typeof item.url === 'string' && item.url.trim()
-              ? item.url.trim()
-              : typeof item.playUrl === 'string' && item.playUrl.trim()
-              ? item.playUrl.trim()
-              : existing?.embedUrl;
-
           mapById.set(id, {
             id,
             title: String(item.title ?? item.name ?? item.projectName ?? existing?.title ?? `Game ${idx + 1}`),
@@ -281,7 +162,14 @@ export default function YourActivityPage() {
                 ? item.playUrl
                 : `/games/${encodeURIComponent(id)}`,
             orientation: existing?.orientation ?? orient,
-            embedUrl: resolvedEmbed,
+            embedUrl:
+              typeof item.embedUrl === 'string' && item.embedUrl.trim()
+                ? item.embedUrl
+                : typeof item.gameUrl === 'string' && item.gameUrl.trim()
+                ? item.gameUrl
+                : typeof item.url === 'string' && item.url.trim()
+                ? item.url
+                : undefined,
           });
         });
       }
@@ -322,11 +210,100 @@ export default function YourActivityPage() {
               ? item.embedUrl
               : typeof item.gameUrl === 'string' && item.gameUrl.trim()
               ? item.gameUrl
-              : typeof item.url === 'string' && item.url.trim()
-              ? item.url
               : undefined,
         };
       });
+  }, []);
+
+  const syncReviewsAndPlaytestFeedbacks = useCallback(() => {
+    try {
+      const mapById = new Map<string, ActivityReviewItem>();
+      DEFAULT_ACTIVITY_REVIEWS.forEach((r) => mapById.set(r.id, r));
+
+      const savedUserReviewsRaw = localStorage.getItem(GAME_REVIEWS_STORAGE_KEY);
+      if (savedUserReviewsRaw) {
+        const parsedUser = JSON.parse(savedUserReviewsRaw);
+        if (Array.isArray(parsedUser)) {
+          parsedUser.forEach((item: any, idx: number) => {
+            if (!item) return;
+            const id = String(item.id ?? `user_rev_${idx}`);
+            mapById.set(id, {
+              id,
+              gameTitle: String(item.gameTitle ?? item.title ?? 'Indie Game'),
+              rating: Math.min(5, Math.max(1, Number(item.rating ?? 5))),
+              reviewText: String(item.reviewText ?? item.comment ?? ''),
+              source: String(item.source ?? 'Your Review'),
+              updatedAt: String(item.updatedAt ?? 'Just now'),
+              isPlaytestSync: Boolean(item.isPlaytestSync),
+            });
+          });
+        }
+      }
+
+      const playtestRaw = localStorage.getItem('indiePulse_playtest_feedbacks');
+      if (playtestRaw) {
+        const parsedPlaytest = JSON.parse(playtestRaw);
+        if (parsedPlaytest && typeof parsedPlaytest === 'object') {
+          let reqList: any[] = [];
+          try {
+            const reqRaw = localStorage.getItem('indiePulse_playtest_requests');
+            if (reqRaw) {
+              const parsedReq = JSON.parse(reqRaw);
+              if (Array.isArray(parsedReq)) reqList = parsedReq;
+            }
+          } catch {
+            reqList = [];
+          }
+
+          Object.entries(parsedPlaytest).forEach(([reqId, list]) => {
+            if (!Array.isArray(list)) return;
+            const matchedReq = reqList.find((r) => String(r?.id) === String(reqId));
+            const fallbackTitle = matchedReq?.title ? String(matchedReq.title) : `Playtest #${reqId}`;
+
+            list.forEach((fb: any, idx: number) => {
+              if (!fb) return;
+              const fbId = `playtest_${reqId}_${String(fb.id ?? idx)}`;
+              mapById.set(fbId, {
+                id: fbId,
+                gameTitle: String(fb.gameTitle ?? fallbackTitle),
+                rating: Math.min(5, Math.max(1, Number(fb.rating ?? 5))),
+                reviewText: String(fb.comment ?? fb.reviewText ?? ''),
+                source: `Playtest Board (${String(fb.tester ?? 'Tester')})`,
+                updatedAt: String(fb.time ?? 'Recently'),
+                isPlaytestSync: true,
+              });
+            });
+          });
+        }
+      }
+
+      setUserReviews(Array.from(mapById.values()));
+    } catch {
+      // Safe reviews sync
+    }
+  }, []);
+
+  const persistReviewsToStorageAndApi = useCallback(async (nextReviews: ActivityReviewItem[]) => {
+    try {
+      localStorage.setItem(GAME_REVIEWS_STORAGE_KEY, JSON.stringify(nextReviews));
+      window.dispatchEvent(new CustomEvent('indiepulse:reviews-updated', { detail: nextReviews }));
+      window.dispatchEvent(new Event('storage'));
+    } catch {
+      // Safe localStorage write
+    }
+
+    try {
+      await fetch('/api/account/activity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reviews: nextReviews,
+          updatedAt: new Date().toISOString(),
+        }),
+      });
+    } catch {
+      // Safe offline fallback
+    }
   }, []);
 
   const syncLiveGamesFromStorage = useCallback(() => {
@@ -494,13 +471,18 @@ export default function YourActivityPage() {
   useEffect(() => {
     syncLiveGamesFromStorage();
     syncLiveGamesFromDatabase();
-    const handleCustomSync = () => syncLiveGamesFromStorage();
+    syncReviewsAndPlaytestFeedbacks();
+    const handleCustomSync = () => {
+      syncLiveGamesFromStorage();
+      syncReviewsAndPlaytestFeedbacks();
+    };
     window.addEventListener('storage', handleCustomSync);
     window.addEventListener('focus', handleCustomSync);
     window.addEventListener('indiepulse:game-likes-updated', handleCustomSync);
     window.addEventListener('indiepulse:game-favorites-updated', handleCustomSync);
     window.addEventListener('indiepulse:discover-games-updated', handleCustomSync);
     window.addEventListener('indiepulse:game-projects-updated', handleCustomSync);
+    window.addEventListener('indiepulse:reviews-updated', handleCustomSync);
     return () => {
       window.removeEventListener('storage', handleCustomSync);
       window.removeEventListener('focus', handleCustomSync);
@@ -508,10 +490,11 @@ export default function YourActivityPage() {
       window.removeEventListener('indiepulse:game-favorites-updated', handleCustomSync);
       window.removeEventListener('indiepulse:discover-games-updated', handleCustomSync);
       window.removeEventListener('indiepulse:game-projects-updated', handleCustomSync);
+      window.removeEventListener('indiepulse:reviews-updated', handleCustomSync);
     };
-  }, [syncLiveGamesFromStorage, syncLiveGamesFromDatabase]);
+  }, [syncLiveGamesFromStorage, syncLiveGamesFromDatabase, syncReviewsAndPlaytestFeedbacks]);
 
-  // Listen for real developer game score / lose events via postMessage or Escape to exit fullscreen game
+  // Listen for real game score / lose events via postMessage or Escape to exit fullscreen game
   useEffect(() => {
     if (!activePlayingGame) return;
     const onGameMessage = (event: MessageEvent) => {
@@ -519,19 +502,16 @@ export default function YourActivityPage() {
       if (!data || typeof data !== 'object') return;
       if (typeof data.score === 'number' && !Number.isNaN(data.score)) {
         setGameScore(data.score);
-        persistGameScoreAndHistory(activePlayingGame, data.score, 'played');
       }
       if (data.type === 'GAME_OVER' || data.gameOver === true || data.lost === true || data.out === true) {
-        const finalScore =
-          typeof data.score === 'number' && !Number.isNaN(data.score) ? data.score : gameScore;
-        setGameScore(finalScore);
-        persistGameScoreAndHistory(activePlayingGame, finalScore, 'lost');
+        if (typeof data.score === 'number' && !Number.isNaN(data.score)) {
+          setGameScore(data.score);
+        }
         setIsGameLost(true);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        persistGameScoreAndHistory(activePlayingGame, gameScore, 'played');
         setActivePlayingGame(null);
         setIsGameLost(false);
         setShowAdModal(false);
@@ -540,26 +520,147 @@ export default function YourActivityPage() {
         playerJumpRef.current?.();
       }
     };
-    const onResizeOrientation = () => {
-      if (!activePlayingGame.orientation || activePlayingGame.orientation === 'auto') {
-        setDetectedMode(
-          window.innerHeight > window.innerWidth ? 'vertical' : 'horizontal'
-        );
-      }
-    };
     window.addEventListener('message', onGameMessage);
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('resize', onResizeOrientation);
     return () => {
       window.removeEventListener('message', onGameMessage);
       window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('resize', onResizeOrientation);
       if (scoreIntervalRef.current) {
         clearInterval(scoreIntervalRef.current);
         scoreIntervalRef.current = null;
       }
     };
-  }, [activePlayingGame, gameScore, persistGameScoreAndHistory]);
+  }, [activePlayingGame]);
+
+  // Live HTML5 Canvas game loop when playing an in-browser game without external embedUrl
+  useEffect(() => {
+    if (!activePlayingGame || activePlayingGame.embedUrl || isGameLost || showAdModal || resumeCountdown !== null) {
+      return;
+    }
+    const canvas = gameCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let animId = 0;
+    let lastTime = performance.now();
+    let elapsed = 0;
+    let playerY = 0;
+    let playerVy = 0;
+    const gravity = 2400;
+    const jumpImpulse = -860;
+    let obstacleX = 1.15;
+    let obstacleSpeed = 0.62;
+    let localScore = gameScore;
+
+    const triggerJump = () => {
+      if (playerY >= -1) {
+        playerVy = jumpImpulse;
+      }
+    };
+    playerJumpRef.current = triggerJump;
+
+    const resizeCanvas = () => {
+      const parent = canvas.parentElement;
+      if (!parent) return;
+      canvas.width = parent.clientWidth || window.innerWidth;
+      canvas.height = parent.clientHeight || window.innerHeight;
+    };
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+
+    const renderFrame = (now: number) => {
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+      elapsed += dt;
+
+      // Update jump physics
+      playerVy += gravity * dt;
+      playerY += playerVy * dt;
+      if (playerY > 0) {
+        playerY = 0;
+        playerVy = 0;
+      }
+
+      // Move obstacle & increment real gameplay score
+      obstacleSpeed = 0.62 + Math.min(elapsed * 0.025, 0.55);
+      obstacleX -= obstacleSpeed * dt;
+      localScore += Math.max(1, Math.floor(dt * 120));
+      setGameScore(localScore);
+
+      if (obstacleX < -0.12) {
+        obstacleX = 1.08 + Math.random() * 0.35;
+      }
+
+      const w = canvas.width;
+      const h = canvas.height;
+      const groundY = h * 0.78;
+      const playerSize = Math.max(36, Math.min(w, h) * 0.065);
+      const playerX = w * 0.2;
+      const currentPlayerY = groundY - playerSize + playerY * (h * 0.00028);
+
+      const obsW = Math.max(32, playerSize * 0.9);
+      const obsH = Math.max(38, playerSize * 1.15);
+      const obsScreenX = obstacleX * w;
+      const obsScreenY = groundY - obsH;
+
+      // Check real collision -> Lose / Out
+      const hitX = playerX + playerSize * 0.78 > obsScreenX && playerX + playerSize * 0.22 < obsScreenX + obsW;
+      const hitY = currentPlayerY + playerSize > obsScreenY + obsH * 0.2;
+      if (hitX && hitY) {
+        setGameScore(localScore);
+        setIsGameLost(true);
+        return;
+      }
+
+      // Clear & draw lively world
+      const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
+      bgGrad.addColorStop(0, '#09061d');
+      bgGrad.addColorStop(0.65, '#170c38');
+      bgGrad.addColorStop(1, '#070514');
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Moving speed lines
+      ctx.strokeStyle = 'rgba(236, 72, 153, 0.22)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 6; i++) {
+        const laneY = h * (0.18 + i * 0.09);
+        const dashOffset = ((elapsed * 260 + i * 140) % (w + 120)) - 60;
+        ctx.beginPath();
+        ctx.moveTo(w - dashOffset, laneY);
+        ctx.lineTo(w - dashOffset + 55, laneY);
+        ctx.stroke();
+      }
+
+      // Ground track
+      ctx.fillStyle = '#1e1b4b';
+      ctx.fillRect(0, groundY, w, h - groundY);
+      ctx.fillStyle = '#ec4899';
+      ctx.fillRect(0, groundY, w, 3);
+
+      // Player runner
+      ctx.fillStyle = '#34d399';
+      ctx.beginPath();
+      ctx.roundRect(playerX, currentPlayerY, playerSize, playerSize, 10);
+      ctx.fill();
+
+      // Incoming obstacle
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath();
+      ctx.roundRect(obsScreenX, obsScreenY, obsW, obsH, 8);
+      ctx.fill();
+
+      animId = requestAnimationFrame(renderFrame);
+    };
+
+    animId = requestAnimationFrame(renderFrame);
+    return () => {
+      cancelAnimationFrame(animId);
+      window.removeEventListener('resize', resizeCanvas);
+      playerJumpRef.current = null;
+    };
+  }, [activePlayingGame, isGameLost, showAdModal, resumeCountdown, gameRunKey]);
 
   // Brief "No Ad" notice timer after clicking Continue, then auto-resume game with countdown
   useEffect(() => {
@@ -576,7 +677,7 @@ export default function YourActivityPage() {
     return () => clearTimeout(timer);
   }, [showAdModal, adSecondsLeft]);
 
-  // Auto-resume same developer game after showing seconds countdown on the game screen
+  // Auto-resume same game after showing seconds countdown on the game screen
   useEffect(() => {
     if (resumeCountdown === null) return;
     if (resumeCountdown <= 0) {
@@ -598,14 +699,9 @@ export default function YourActivityPage() {
     setShowAdModal(false);
     setResumeCountdown(null);
     setGameRunKey((k) => k + 1);
-    persistGameScoreAndHistory(game, 0, 'played');
-    persistPageData({ activityGames });
   };
 
   const handleContinueAfterLose = () => {
-    if (activePlayingGame) {
-      persistGameScoreAndHistory(activePlayingGame, gameScore, 'continued');
-    }
     // No company ad configured right now -> show "No Ad" notice then auto-resume game
     setAdSecondsLeft(2);
     setShowAdModal(true);
@@ -616,6 +712,68 @@ export default function YourActivityPage() {
     setTimeout(() => {
       setLiveStatusMessage((prev) => (prev === msg ? '' : prev));
     }, 2400);
+  };
+
+  const handleSaveReviewForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTitle = reviewGameTitle.trim();
+    const cleanComment = reviewComment.trim();
+    if (!cleanTitle || !cleanComment) return;
+
+    let nextReviews: ActivityReviewItem[];
+    if (editingReviewId) {
+      nextReviews = userReviews.map((item) =>
+        item.id === editingReviewId
+          ? {
+              ...item,
+              gameTitle: cleanTitle,
+              rating: reviewRating,
+              reviewText: cleanComment,
+              updatedAt: 'Edited just now',
+            }
+          : item
+      );
+      setEditingReviewId(null);
+      showToast(`Updated review for ${cleanTitle}`);
+    } else {
+      const created: ActivityReviewItem = {
+        id: `rev_${Date.now()}`,
+        gameTitle: cleanTitle,
+        rating: reviewRating,
+        reviewText: cleanComment,
+        source: 'Your Review',
+        updatedAt: 'Saved just now',
+        isPlaytestSync: false,
+      };
+      nextReviews = [created, ...userReviews];
+      showToast(`Saved ${reviewRating}★ review for ${cleanTitle}`);
+    }
+
+    setUserReviews(nextReviews);
+    setReviewGameTitle('');
+    setReviewComment('');
+    setReviewRating(5);
+    persistReviewsToStorageAndApi(nextReviews);
+  };
+
+  const handleStartEditReview = (item: ActivityReviewItem) => {
+    setEditingReviewId(item.id);
+    setReviewGameTitle(item.gameTitle);
+    setReviewRating(item.rating);
+    setReviewComment(item.reviewText);
+  };
+
+  const handleDeleteReviewItem = (reviewId: string) => {
+    const nextReviews = userReviews.filter((r) => r.id !== reviewId);
+    if (editingReviewId === reviewId) {
+      setEditingReviewId(null);
+      setReviewGameTitle('');
+      setReviewComment('');
+      setReviewRating(5);
+    }
+    setUserReviews(nextReviews);
+    persistReviewsToStorageAndApi(nextReviews);
+    showToast('Deleted review');
   };
 
   const handleToggleLike = (gameId: string) => {
@@ -674,6 +832,25 @@ export default function YourActivityPage() {
 
   const totalLikedCount = activityGames.filter((g) => g.liked).length;
   const totalFavoritesCount = activityGames.filter((g) => g.favorite).length;
+
+  const averageRating =
+    userReviews.length > 0
+      ? (userReviews.reduce((sum, item) => sum + item.rating, 0) / userReviews.length).toFixed(1)
+      : '0.0';
+
+  const filteredReviews = userReviews.filter((item) => {
+    if (reviewStarFilter === '5' && item.rating !== 5) return false;
+    if (reviewStarFilter === '4' && item.rating !== 4) return false;
+    if (reviewStarFilter === 'low' && item.rating > 3) return false;
+    if (reviewSearchQuery.trim()) {
+      const q = reviewSearchQuery.trim().toLowerCase();
+      const matchGame = item.gameTitle.toLowerCase().includes(q);
+      const matchText = item.reviewText.toLowerCase().includes(q);
+      const matchSource = (item.source ?? '').toLowerCase().includes(q);
+      if (!matchGame && !matchText && !matchSource) return false;
+    }
+    return true;
+  });
 
   const filteredGames = activityGames.filter((game) => {
     if (likesFilter === 'liked' && !game.liked) return false;
@@ -868,16 +1045,185 @@ export default function YourActivityPage() {
         );
       case 'reviews':
         return (
-          <div style={{ textAlign: 'left' }} className="text-left w-full">
-            <h2 style={{ textAlign: 'left' }} className="text-xl font-bold text-white mb-4 text-left w-full">Reviews & Ratings</h2>
-            <div style={{ textAlign: 'left' }} className="space-y-3 text-left w-full">
-              <div style={{ textAlign: 'left' }} className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left w-full">
-                <div className="flex justify-between items-center mb-1 text-left w-full">
-                  <span style={{ textAlign: 'left' }} className="text-sm font-bold text-white text-left">Quantum Runner 3D</span>
-                  <span className="text-xs">⭐️⭐️⭐️⭐️⭐️</span>
-                </div>
-                <p style={{ textAlign: 'left' }} className="text-xs text-slate-300 text-left">"Absolute masterpiece of indie arcade design!"</p>
+          <div style={{ textAlign: 'left' }} className="text-left space-y-4 w-full">
+            <div className="flex items-center justify-between gap-2 w-full flex-wrap">
+              <div className="text-left">
+                <h2 style={{ textAlign: 'left' }} className="text-lg sm:text-xl font-bold text-white text-left">
+                  Reviews & Ratings
+                </h2>
+                <p style={{ textAlign: 'left' }} className="text-xs text-slate-400 text-left">
+                  Total Reviews: <strong className="text-amber-300">{userReviews.length}</strong> • Avg:{' '}
+                  <strong className="text-emerald-300">{averageRating} ★</strong>
+                </p>
               </div>
+              <Link
+                href="/discover"
+                className="px-2.5 py-1 rounded-md bg-purple-600/25 hover:bg-purple-600/40 border border-purple-500/50 text-purple-200 text-[10px] sm:text-xs font-bold shrink-0 whitespace-nowrap"
+              >
+                Discover Games →
+              </Link>
+            </div>
+
+            {liveStatusMessage && (
+              <div style={{ textAlign: 'left' }} className="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs font-semibold text-amber-200 text-left w-full">
+                {liveStatusMessage}
+              </div>
+            )}
+
+            {/* New / Edit Review & Rating Form */}
+            <form onSubmit={handleSaveReviewForm} className="p-3.5 bg-slate-800/80 rounded-xl border border-slate-700/60 space-y-2.5 w-full text-left">
+              <div className="flex items-center justify-between gap-2 w-full">
+                <span className="text-xs font-bold text-white">
+                  {editingReviewId ? 'Edit Review & Rating' : 'Write a Review & Rating'}
+                </span>
+                <div className="flex items-center gap-1">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <button
+                      key={star}
+                      type="button"
+                      onClick={() => setReviewRating(star)}
+                      className={`text-base leading-none cursor-pointer ${
+                        reviewRating >= star ? 'text-amber-400' : 'text-slate-600'
+                      }`}
+                      aria-label={`Rate ${star} stars`}
+                    >
+                      ★
+                    </button>
+                  ))}
+                  <span className="text-[11px] font-bold text-amber-300 ml-1">{reviewRating}/5</span>
+                </div>
+              </div>
+
+              <input
+                type="text"
+                list="indiepulse-review-games-list"
+                value={reviewGameTitle}
+                onChange={(e) => setReviewGameTitle(e.target.value)}
+                placeholder="Select or type game name (Discover / Game Project)..."
+                style={{ textAlign: 'left' }}
+                className="w-full bg-[#070514] border border-slate-700/80 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white text-left focus:outline-none"
+                required
+              />
+              <datalist id="indiepulse-review-games-list">
+                {activityGames.map((g) => (
+                  <option key={g.id} value={g.title} />
+                ))}
+              </datalist>
+
+              <textarea
+                rows={2}
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value)}
+                placeholder="Write your review or feedback comment..."
+                style={{ textAlign: 'left' }}
+                className="w-full bg-[#070514] border border-slate-700/80 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white text-left focus:outline-none resize-none"
+                required
+              />
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  className="flex-1 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-pink-600 hover:from-amber-400 hover:to-pink-500 text-slate-950 font-extrabold text-xs cursor-pointer transition"
+                >
+                  {editingReviewId ? 'Update Review ✓' : 'Save Review & Rating ★'}
+                </button>
+                {editingReviewId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingReviewId(null);
+                      setReviewGameTitle('');
+                      setReviewComment('');
+                      setReviewRating(5);
+                    }}
+                    className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </form>
+
+            {/* Search & Star Filter */}
+            <div className="space-y-2 w-full">
+              <input
+                type="text"
+                value={reviewSearchQuery}
+                onChange={(e) => setReviewSearchQuery(e.target.value)}
+                placeholder="Search reviews by game, feedback, or playtest..."
+                style={{ textAlign: 'left' }}
+                className="w-full bg-[#070514] border border-slate-700/80 focus:border-pink-500 rounded-xl px-3 py-2 text-xs text-white text-left focus:outline-none"
+              />
+              <div className="grid grid-cols-4 gap-1 w-full">
+                {[
+                  { key: 'all', label: 'All' },
+                  { key: '5', label: '5★' },
+                  { key: '4', label: '4★' },
+                  { key: 'low', label: '3★ & Below' },
+                ].map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setReviewStarFilter(tab.key as 'all' | '5' | '4' | 'low')}
+                    className={`px-1.5 py-1 rounded-md text-[10px] sm:text-xs font-bold border transition cursor-pointer whitespace-nowrap truncate text-center ${
+                      reviewStarFilter === tab.key
+                        ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                        : 'bg-slate-800/70 border-slate-700/60 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ textAlign: 'left' }} className="space-y-3 text-left w-full">
+              {filteredReviews.length === 0 ? (
+                <div className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-xs text-slate-400">
+                  No matching reviews found.
+                </div>
+              ) : (
+                filteredReviews.map((item) => (
+                  <div
+                    key={item.id}
+                    style={{ textAlign: 'left' }}
+                    className="p-4 bg-slate-800/80 rounded-xl border border-slate-700/50 text-left w-full space-y-1.5"
+                  >
+                    <div className="flex justify-between items-center gap-2 mb-1 text-left w-full">
+                      <span style={{ textAlign: 'left' }} className="text-sm font-bold text-white text-left">
+                        {item.gameTitle}
+                      </span>
+                      <span className="text-xs text-amber-400 font-bold shrink-0">
+                        {'★'.repeat(item.rating)}{'☆'.repeat(5 - item.rating)}
+                      </span>
+                    </div>
+                    <p style={{ textAlign: 'left' }} className="text-xs text-slate-300 text-left break-words">
+                      "{item.reviewText}"
+                    </p>
+                    <div className="flex items-center justify-between pt-1 text-[10px] text-slate-400 w-full">
+                      <span>
+                        {item.source ?? 'Review'} • {item.updatedAt}
+                      </span>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditReview(item)}
+                          className="text-cyan-400 hover:text-cyan-300 font-bold cursor-pointer"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteReviewItem(item.id)}
+                          className="text-rose-400 hover:text-rose-300 font-bold cursor-pointer"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         );
@@ -982,10 +1328,9 @@ export default function YourActivityPage() {
     >
       <div className="absolute top-0 left-1/4 w-80 h-80 bg-pink-600/15 rounded-full blur-[100px] pointer-events-none"></div>
 
-      {/* Pure Full-Screen Developer Game Stage (No dummy game; plays developer-published game across any screen) */}
+      {/* Pure Full-Screen Browser Game Stage (No top/bottom extra bars; Continue shown only when lost) */}
       {activePlayingGame && (
         <div
-          ref={gameStageRef}
           key={gameRunKey}
           className="fixed inset-0 z-40 w-screen h-screen bg-[#050310] flex items-center justify-center overflow-hidden"
         >
@@ -1022,13 +1367,18 @@ export default function YourActivityPage() {
                   Continue
                 </button>
               </div>
-            ) : (
+            ) : activePlayingGame.embedUrl ? (
               <iframe
-                src={resolveDeveloperGameSource(activePlayingGame)}
+                src={activePlayingGame.embedUrl}
                 title={activePlayingGame.title}
-                className="w-full h-full border-0 block"
-                allow="fullscreen; autoplay; gamepad"
+                className="w-full h-full border-0"
                 allowFullScreen
+              />
+            ) : (
+              <canvas
+                ref={gameCanvasRef}
+                onClick={() => playerJumpRef.current?.()}
+                className="w-full h-full block touch-none cursor-pointer"
               />
             )}
           </div>
