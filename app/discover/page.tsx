@@ -36,6 +36,15 @@ export default function IndiePulseEcoSystemPage() {
   const [newPlaytestTitle, setNewPlaytestTitle] = useState('');
   const [newPlaytestTags, setNewPlaytestTags] = useState('#Playtest, #Feedback');
 
+  // Reviews & Ratings states (synced with localStorage, playtest feedbacks & /api/account/activity)
+  const [activityReviews, setActivityReviews] = useState<any[]>([]);
+  const [reviewGameTitle, setReviewGameTitle] = useState('');
+  const [reviewRating, setReviewRating] = useState<number>(5);
+  const [reviewComment, setReviewComment] = useState('');
+  const [reviewSearchQuery, setReviewSearchQuery] = useState('');
+  const [reviewStarFilter, setReviewStarFilter] = useState<'all' | '5' | '4' | 'low'>('all');
+  const [editingReviewId, setEditingReviewId] = useState<string | null>(null);
+
   const [gamesList, setGamesList] = useState<any[]>([
     { id: '1', title: "Cyber Neon Runner", creator: "Aarav Dev", genre: "Action / Sci-Fi", plays: "3.4k plays", desc: "A fast-paced cyberpunk endless runner built with WebGL. Dodge obstacles and hack neon grids!", rating: "4.9 ⭐", banner: "https://images.unsplash.com/photo-1550745165-9bc0b252726f?auto=format&fit=crop&w=800&q=80", link: "#" },
     { id: '2', title: "Mystic Quest RPG", creator: "Neha_Gamer", genre: "Adventure", plays: "2.8k plays", desc: "Immersive 2D pixel RPG featuring dungeon crawling and dynamic turn-based combat.", rating: "4.7 ⭐", banner: "https://images.unsplash.com/photo-1612287233002-81d0f53488d7?auto=format&fit=crop&w=800&q=80", link: "#" },
@@ -61,6 +70,89 @@ export default function IndiePulseEcoSystemPage() {
     }
     return name;
   };
+
+  // Persist & sync Reviews & Ratings to localStorage and /api/account/activity
+  const persistReviewsToActivity = useCallback(async (nextReviews: any[]) => {
+    try {
+      localStorage.setItem('indiePulse_user_reviews_v1', JSON.stringify(nextReviews));
+      window.dispatchEvent(new CustomEvent('indiepulse:reviews-updated', { detail: nextReviews }));
+      window.dispatchEvent(new Event('storage'));
+    } catch (e) {
+      console.error('Failed to save reviews to localStorage', e);
+    }
+
+    try {
+      await fetch('/api/account/activity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reviews: nextReviews,
+          updatedAt: new Date().toISOString(),
+        }),
+      });
+    } catch {
+      // Safe offline fallback
+    }
+  }, []);
+
+  // Merge user reviews + playtest feedbacks into unified Reviews & Ratings list
+  const rebuildUnifiedReviews = useCallback(
+    (feedbacksMap: Record<string, any[]>, requestsList: any[], currentName: string) => {
+      try {
+        const mapById = new Map<string, any>();
+
+        const savedUserRaw = localStorage.getItem('indiePulse_user_reviews_v1');
+        if (savedUserRaw) {
+          const parsedUser = JSON.parse(savedUserRaw);
+          if (Array.isArray(parsedUser)) {
+            parsedUser.forEach((item: any, idx: number) => {
+              if (!item) return;
+              const id = String(item.id ?? `user_rev_${idx}`);
+              mapById.set(id, {
+                id,
+                gameTitle: String(item.gameTitle ?? item.title ?? 'Indie Game'),
+                rating: Math.min(5, Math.max(1, Number(item.rating ?? 5))),
+                reviewText: String(item.reviewText ?? item.comment ?? ''),
+                source: String(item.source ?? 'Your Review'),
+                updatedAt: String(item.updatedAt ?? 'Just now'),
+                isPlaytestSync: Boolean(item.isPlaytestSync),
+              });
+            });
+          }
+        }
+
+        if (feedbacksMap && typeof feedbacksMap === 'object') {
+          Object.entries(feedbacksMap).forEach(([reqId, list]) => {
+            if (!Array.isArray(list)) return;
+            const matchedReq = requestsList.find((r) => String(r?.id) === String(reqId));
+            const fallbackTitle = matchedReq?.title ? String(matchedReq.title) : `Playtest #${reqId}`;
+
+            list.forEach((fb: any, idx: number) => {
+              if (!fb) return;
+              const revId = `playtest_${reqId}_${String(fb.id ?? idx)}`;
+              const testerName = resolveDisplayName(fb.tester, currentName);
+              mapById.set(revId, {
+                id: revId,
+                gameTitle: String(fb.gameTitle ?? fallbackTitle),
+                rating: Math.min(5, Math.max(1, Number(fb.rating ?? 5))),
+                reviewText: String(fb.comment ?? fb.reviewText ?? ''),
+                source: `Playtest Board (${testerName})`,
+                updatedAt: String(fb.time ?? 'Recently'),
+                isPlaytestSync: true,
+              });
+            });
+          });
+        }
+
+        const merged = Array.from(mapById.values());
+        setActivityReviews(merged);
+        localStorage.setItem('indiePulse_user_reviews_v1', JSON.stringify(merged));
+      } catch (e) {
+        console.error('Failed to rebuild unified reviews', e);
+      }
+    },
+    []
+  );
 
   // Sync Discover & uploaded games (with their links) into Your Activity (Game Likes & Favorites)
   const syncGamesToYourActivity = useCallback((sourceGames: any[], currentName: string) => {
@@ -234,6 +326,70 @@ export default function IndiePulseEcoSystemPage() {
     syncGamesToYourActivity(gamesList, syncedProfileName);
   }, [gamesList, syncedProfileName, syncGamesToYourActivity]);
 
+  // Automatically sync Playtest Board feedbacks + manual reviews into Reviews & Ratings
+  useEffect(() => {
+    rebuildUnifiedReviews(submittedFeedbacks, playtestRequests, syncedProfileName);
+  }, [submittedFeedbacks, playtestRequests, syncedProfileName, rebuildUnifiedReviews]);
+
+  const handleSaveReviewForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTitle = reviewGameTitle.trim();
+    const cleanComment = reviewComment.trim();
+    if (!cleanTitle || !cleanComment) return;
+
+    let nextReviews: any[];
+    if (editingReviewId) {
+      nextReviews = activityReviews.map((item) =>
+        item.id === editingReviewId
+          ? {
+              ...item,
+              gameTitle: cleanTitle,
+              rating: reviewRating,
+              reviewText: cleanComment,
+              updatedAt: 'Edited just now',
+            }
+          : item
+      );
+      setEditingReviewId(null);
+    } else {
+      const created = {
+        id: `rev_${Date.now()}`,
+        gameTitle: cleanTitle,
+        rating: reviewRating,
+        reviewText: cleanComment,
+        source: `Your Review (${syncedProfileName || 'Bharat Patil'})`,
+        updatedAt: 'Saved just now',
+        isPlaytestSync: false,
+      };
+      nextReviews = [created, ...activityReviews];
+    }
+
+    setActivityReviews(nextReviews);
+    setReviewGameTitle('');
+    setReviewComment('');
+    setReviewRating(5);
+    persistReviewsToActivity(nextReviews);
+  };
+
+  const handleStartEditReview = (item: any) => {
+    setEditingReviewId(item.id);
+    setReviewGameTitle(item.gameTitle);
+    setReviewRating(Number(item.rating ?? 5));
+    setReviewComment(item.reviewText);
+  };
+
+  const handleDeleteReviewItem = (reviewId: string) => {
+    const nextReviews = activityReviews.filter((item) => item.id !== reviewId);
+    if (editingReviewId === reviewId) {
+      setEditingReviewId(null);
+      setReviewGameTitle('');
+      setReviewComment('');
+      setReviewRating(5);
+    }
+    setActivityReviews(nextReviews);
+    persistReviewsToActivity(nextReviews);
+  };
+
   const handleFeedbackSubmit = (reqId: string) => {
     const cleanText = feedbackText.trim();
     if (!cleanText) {
@@ -322,6 +478,20 @@ export default function IndiePulseEcoSystemPage() {
     5: "Awesome"
   };
 
+  const filteredActivityReviews = activityReviews.filter((item) => {
+    if (reviewStarFilter === '5' && Number(item.rating) !== 5) return false;
+    if (reviewStarFilter === '4' && Number(item.rating) !== 4) return false;
+    if (reviewStarFilter === 'low' && Number(item.rating) > 3) return false;
+    if (reviewSearchQuery.trim()) {
+      const q = reviewSearchQuery.trim().toLowerCase();
+      const matchGame = String(item.gameTitle ?? '').toLowerCase().includes(q);
+      const matchText = String(item.reviewText ?? '').toLowerCase().includes(q);
+      const matchSource = String(item.source ?? '').toLowerCase().includes(q);
+      if (!matchGame && !matchText && !matchSource) return false;
+    }
+    return true;
+  });
+
   return (
     <main className="min-h-screen bg-slate-950 text-white flex flex-col px-3 py-6 max-w-xl mx-auto w-full relative overflow-x-hidden select-none pb-28 text-left">
       
@@ -389,6 +559,161 @@ export default function IndiePulseEcoSystemPage() {
               <h4 className="font-bold text-xs text-left w-full">Submit Game</h4>
               <span className="text-[10px] text-slate-400 text-left w-full mt-0.5 block">Publish your title</span>
             </button>
+          </div>
+
+          {/* Reviews & Ratings Quick Manager (Synced with Your Activity & Playtest Board) */}
+          <div className="bg-slate-900/90 backdrop-blur-xl border border-amber-500/30 p-4 rounded-2xl shadow-xl text-left w-full space-y-3">
+            <div className="flex items-center justify-between gap-2 w-full">
+              <div>
+                <h3 className="text-sm font-black text-white">⭐ Reviews & Ratings</h3>
+                <p className="text-[10px] text-slate-400">
+                  Synced with Your Activity & Playtest Board ({activityReviews.length} total)
+                </p>
+              </div>
+              <Link
+                href="/activity"
+                className="text-[10px] font-bold text-amber-300 hover:text-amber-200 underline"
+              >
+                Open Activity →
+              </Link>
+            </div>
+
+            <form onSubmit={handleSaveReviewForm} className="space-y-2 w-full text-left">
+              <div className="flex items-center justify-between gap-2">
+                <input
+                  type="text"
+                  list="ecosystem-games-datalist"
+                  value={reviewGameTitle}
+                  onChange={(e) => setReviewGameTitle(e.target.value)}
+                  placeholder="Select or type game name..."
+                  className="flex-1 bg-slate-950 border border-slate-800 focus:border-amber-400 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none text-left"
+                  required
+                />
+                <datalist id="ecosystem-games-datalist">
+                  {gamesList.map((g) => (
+                    <option key={g.id} value={g.title} />
+                  ))}
+                </datalist>
+
+                <div className="flex items-center gap-0.5 shrink-0">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <button
+                      key={star}
+                      type="button"
+                      onClick={() => setReviewRating(star)}
+                      className={`text-base leading-none cursor-pointer ${
+                        reviewRating >= star ? 'text-amber-400' : 'text-slate-600'
+                      }`}
+                      aria-label={`Rate ${star} stars`}
+                    >
+                      ★
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <textarea
+                rows={2}
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value)}
+                placeholder="Write your game review or feedback..."
+                className="w-full bg-slate-950 border border-slate-800 focus:border-amber-400 rounded-xl p-2.5 text-xs text-white placeholder-slate-500 focus:outline-none resize-none text-left"
+                required
+              />
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  className="flex-1 py-2 bg-gradient-to-r from-amber-500 to-pink-600 text-slate-950 font-extrabold rounded-xl text-xs cursor-pointer text-center"
+                >
+                  {editingReviewId ? 'Update Review ✓' : 'Save Review & Rating ★'}
+                </button>
+                {editingReviewId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingReviewId(null);
+                      setReviewGameTitle('');
+                      setReviewComment('');
+                      setReviewRating(5);
+                    }}
+                    className="px-3 py-2 bg-slate-800 text-slate-300 font-bold rounded-xl text-xs cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </form>
+
+            <input
+              type="text"
+              value={reviewSearchQuery}
+              onChange={(e) => setReviewSearchQuery(e.target.value)}
+              placeholder="Search reviews by game or feedback..."
+              className="w-full bg-slate-950 border border-slate-800 focus:border-pink-500 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none text-left"
+            />
+
+            <div className="grid grid-cols-4 gap-1 w-full">
+              {[
+                { key: 'all', label: 'All' },
+                { key: '5', label: '5★' },
+                { key: '4', label: '4★' },
+                { key: 'low', label: '≤3★' },
+              ].map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setReviewStarFilter(f.key as 'all' | '5' | '4' | 'low')}
+                  className={`py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                    reviewStarFilter === f.key
+                      ? 'bg-amber-500/25 border-amber-400 text-amber-200'
+                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            {filteredActivityReviews.length > 0 && (
+              <div className="flex flex-col gap-2 max-h-56 overflow-y-auto pr-0.5">
+                {filteredActivityReviews.map((rev) => (
+                  <div
+                    key={rev.id}
+                    className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-col gap-1 text-left"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-white truncate">{rev.gameTitle}</span>
+                      <span className="text-[11px] font-bold text-amber-400 shrink-0">
+                        {'★'.repeat(Number(rev.rating ?? 5))}{'☆'.repeat(5 - Number(rev.rating ?? 5))}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 break-words">"{rev.reviewText}"</p>
+                    <div className="flex items-center justify-between text-[10px] text-slate-500 pt-0.5">
+                      <span>
+                        {rev.source ?? 'Review'} • {rev.updatedAt}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditReview(rev)}
+                          className="text-cyan-400 hover:text-cyan-300 font-bold cursor-pointer"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteReviewItem(rev.id)}
+                          className="text-rose-400 hover:text-rose-300 font-bold cursor-pointer"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
